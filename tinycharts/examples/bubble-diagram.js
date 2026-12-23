@@ -40,13 +40,27 @@ const LINKS = [
 // where the inspector stands in each zone, from the bubble centre
 const SPOT = { street: [8, 28], terrace: [34, 52], seating: [-6, 108], toilet: [14, 26], counter: [-22, 46], kitchen: [-34, 58], store: [-8, 34] };
 const zoneOf = id => (id === 'report' ? 'street' : id);
-let AT = 'street', V = { guests: 16, hairnet: false, toilet: false, kitchen: false };
-const canon = id => ({
-  guests: 16,
-  hairnet: id === 'kitchen' || id === 'store',
-  toilet: !['street', 'terrace', 'seating', 'toilet'].includes(id),
-  kitchen: ['kitchen', 'store', 'report'].includes(id),
-});
+// toilet, kitchen: the zone is seen
+const LOGIC = {
+  init: { guests: 16, hairnet: false, toilet: false, kitchen: false },
+  guard: {
+    'toilet still to see': v => !v.toilet,
+    'kitchen still to see': v => v.toilet && !v.kitchen,
+    'no hairnet': v => !v.hairnet,
+    'hairnet on': v => v.hairnet,
+    'kitchen seen': v => v.kitchen,
+    '4 seats free': v => SEATS - v.guests >= 4,
+  },
+  effect: {
+    'back out': v => ({ ...v, toilet: true }),
+    'hairnet on': v => ({ ...v, hairnet: true }),
+    'into the kitchen': v => ({ ...v, kitchen: true }),
+    'back out front': v => ({ ...v, hairnet: false }),
+    'a group comes in': v => ({ ...v, guests: v.guests + 4 }),
+    'next visit': () => LOGIC.init,
+  },
+};
+let AT = 'street', V = LOGIC.init;
 const timeOf = (id, v) => ({ street: '9:00', terrace: '9:04', seating: v.kitchen ? '9:46' : v.toilet ? '9:20' : '9:10', toilet: '9:16', counter: '9:22', kitchen: '9:30', store: '9:40', report: '9:50' })[id];
 const BX = 700, BY = 700; // the base frame, for the walker and the motion
 const pin = (n, fn) => () => { _seed = n; fn(); };
@@ -133,8 +147,8 @@ function terraceIn() {
   put(40, 0, pin(112, () => { table(22, 18); for (const [dx, dy] of SEAT_D) chair(22 + dx, 18 + dy, PAL.navy); }));
   put(42, 1, pin(113, () => { who(22, 33, { size: 0.42, sit: 1, shirt: PAL.sky, hair: 'long', look: -1 }, 8); cup(22, 18, 16); }));
   put(-2, 2, pin(114, () => { // a parasol over the far table
-    cyl(-20, -20, 16, 1.2, 26, INK, { cap: INK });
-    const [sx, sy] = P(-20, -20, 44);
+    cyl(-20, -20, 16, 1.2, 42, INK, { cap: INK });
+    const [sx, sy] = P(-20, -20, 60);
     shape([[sx - 32, sy + 10], [sx, sy - 9], [sx + 32, sy + 10], [sx, sy + 19]], PAL.brick, { w: 1.1 });
     line([[sx - 32, sy + 10], [sx, sy + 19], [sx + 32, sy + 10]], { w: 0.8, col: '#fffdf6', over: 0 });
   }));
@@ -207,7 +221,7 @@ function floorPlan() {
     out.push(`<path d="M${n1(a[0])} ${n1(a[1])}L${n1(b[0])} ${n1(b[1])}" stroke="${mixC(PAL.butter, '#ffffff', 0.4)}" stroke-width="3.4"/>`);
     out.push(`<path d="M${n1(a[0])} ${n1(a[1])}L${n1(tip[0])} ${n1(tip[1])}A${n1(Math.hypot(...d))} ${n1(Math.hypot(...d))} 0 0 ${s > 0 ? 1 : 0} ${n1(b[0])} ${n1(b[1])}" fill="none" stroke="${INK}" stroke-width=".9"/>`);
   }
-  for (const id of Object.keys(ROOMS)) { const [x0, y0, x1, y1, , name] = ROOMS[id], [sx, sy] = PS((x0 + x1) / 2, id === 'kitchen' ? 3.7 : (y0 + y1) / 2); _text(sx, sy + 5, name, { size: id === 'store' ? 12 : 14, anchor: 'middle' }); }
+  for (const id of Object.keys(ROOMS)) { const [x0, y0, x1, y1, , name] = ROOMS[id], [sx, sy] = PS((x0 + x1) / 2, id === 'kitchen' ? 3.7 : (y0 + y1) / 2); _text(sx, sy + 5, name, { size: id === 'store' ? 12 : 14, anchor: 'middle', fit: (x1 - x0) * PM - 6 }); }
   const [nx, ny] = PS(7.85, 3.9); _text(nx, ny + 4, 'no door', { size: 12, col: LEAD, anchor: 'end' });
   const [wx0, wy0] = PS(8, 2.6), [wx1, wy1] = PS(8, 4.9); line([[wx0 + 4, wy0], [wx1 + 4, wy1]], { w: 0.8, col: LEAD, over: 0 });
   const [bx, by] = PS(-4.5, 7.8);
@@ -286,26 +300,11 @@ function draw(seed) {
 }
 
 // the next zone from a state, as the statechart has it
-function plan(at, v) {
-  switch (at) {
-    case 'street': return { to: 'terrace', v };
-    case 'terrace': return { to: 'seating', v };
-    case 'seating':
-      if (!v.toilet) return { to: 'toilet', v };
-      if (!v.kitchen) return { to: 'counter', v };
-      return { no: 'Every zone is seen. Write the report.' };
-    case 'toilet': return { to: 'seating', v: { ...v, toilet: true }, say: 'Back out to the seating. Next, the counter.' };
-    case 'counter': return v.hairnet ? { to: 'kitchen', v: { ...v, kitchen: true } } : { no: 'Staff only past the counter. A hairnet first.' };
-    case 'kitchen': return { to: 'store', v };
-    case 'store': return { to: 'seating', v: { ...v, hairnet: false }, say: 'Back out front through the kitchen and the counter. Hairnet off.' };
-    case 'report': return { to: 'street', v: { guests: 16, hairnet: false, toilet: false, kitchen: false }, say: 'Next month, a new round. The tables have turned over.' };
-  }
-}
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(SEED); ctx.state(AT); };
-  const go = (to, v, say) => {
+  const redraw = () => { draw(SEED); ctx.state(AT, V); };
+  const go = ({ at: to, v }, say) => {
     const from = zoneOf(AT), dest = zoneOf(to), c = chain(from, dest);
     ctx.say(say || SAY[to]);
     // the bubble she walks into swells a little and settles
@@ -330,22 +329,26 @@ function init(ctx) {
     walk(ctx, el, pts.map(p => [...at(...p), 0]), { ms: Math.max(1800, L * 11), then: land, onStep: (k, d) => trail.setAttribute('stroke-dashoffset', n1(Math.max(0, L - d))) });
   };
 
+  const NEXT = { toilet: 'back out', counter: 'into the kitchen', store: 'back out front', report: 'next visit' };
+  const BACK = {
+    toilet: 'Back out to the seating. Next, the counter.', store: 'Back out front through the kitchen and the counter. Hairnet off.',
+    report: 'Next month, a new round. The tables have turned over.',
+  };
   ctx.button('next door', () => {
-    const p = plan(AT, V);
-    if (p.no) return ctx.no(p.no);
-    go(p.to, p.v, p.say);
+    const to = ctx.fire(NEXT[AT] || 'next door', AT, V);
+    if (!to) return ctx.no(AT === 'counter' ? 'Staff only past the counter. A hairnet first.' : 'Every zone is seen. Write the report.');
+    go(to, BACK[AT]);
   });
   ctx.button('hairnet on', () => {
-    if (V.hairnet) return ctx.no('The hairnet is on already.');
-    if (AT !== 'counter') return ctx.no('Hairnets are kept behind the counter, for the staff door.');
-    V = { ...V, hairnet: true }; redraw(); ctx.hop($('insp'));
+    const to = ctx.fire('hairnet on', AT, V);
+    if (!to) return ctx.no(V.hairnet ? 'The hairnet is on already.' : 'Hairnets are kept behind the counter, for the staff door.');
+    V = to.v; redraw(); ctx.hop($('insp'));
     ctx.say('A hairnet from the box behind the counter. The staff door is open to her now.');
   });
   ctx.button('a group comes in', () => {
-    if (!['street', 'terrace', 'seating'].includes(AT)) return ctx.no('She is out back and cannot see the door. Try it out front.');
-    if (SEATS - V.guests < 4) return ctx.no(`Full: ${V.guests} guests on ${SEATS} seats. The group waits on the terrace for a table.`);
-    const n0 = V.guests;
-    V = { ...V, guests: n0 + 4 }; redraw();
+    const to = ctx.fire('a group comes in', AT, V), n0 = V.guests;
+    if (!to) return ctx.no(['street', 'terrace', 'seating'].includes(AT) ? `Full: ${V.guests} guests on ${SEATS} seats. The group waits on the terrace for a table.` : 'She is out back and cannot see the door. Try it out front.');
+    V = to.v; redraw();
     OX = BX; OY = BY;
     // the guests sit inside the scaled seating group: the door in its units
     const [cx, cy] = Z.seating.c, sc = Z.seating.sc, dm = linkGeo(linkOf('street', 'seating')).m;
@@ -354,19 +357,19 @@ function init(ctx) {
     ctx.say(`A group of four comes in. ${SEATS - V.guests} seats are free now.`);
   });
   ctx.button('write the report', () => {
-    if (AT === 'report') return ctx.no('The report is written.');
-    if (!V.kitchen) return ctx.no('Not yet. The kitchen comes first: every report covers it.');
-    if (AT !== 'seating') return ctx.no('She writes it outside. Walk back out front first.');
-    go('report', V);
+    const to = ctx.fire('write the report', AT, V);
+    if (!to) return ctx.no(AT === 'report' ? 'The report is written.' : V.kitchen ? 'She writes it outside. Walk back out front first.' : 'Not yet. The kitchen comes first: every report covers it.');
+    go(to);
   });
   ctx.hint('Press Play all, or next door. At the counter, try next door before the hairnet.');
   redraw();
 
+  const door = 'next door', STORY = ctx.run([door, door, door, 'back out', door, 'hairnet on', 'into the kitchen', door, 'back out front', 'write the report']);
   return {
     goto(id, play) {
-      const v = canon(id);
-      if (play && id !== AT) go(id, v);
-      else { AT = id; V = v; ctx.say(SAY[id]); redraw(); }
+      const to = STORY.find(s => s.at === id);
+      if (play && id !== AT) go(to);
+      else { ({ at: AT, v: V } = to); ctx.say(SAY[id]); redraw(); }
     },
     tick(t) {
       document.querySelectorAll('#art .steam').forEach(p => rise(p, (t * 0.5 + (+p.dataset.i) * 0.31) % 1, (+p.dataset.i % 2 ? 6 : -6), -22, 0.6, 1.6));

@@ -19,8 +19,6 @@ function draw(seed) {
   title('a fixture', 'The door');
   subtitle('two states, one lock');
   status('shut', 'not locked');
-  if (SELF === 'overflow') label(1390, 400, 'too far', 'off the edge', [0, 0, 0]);
-  if (SELF === 'overlap') { label(72, 400, 'one note', 'here', [0, 0, 0]); label(80, 404, 'another', 'here too', [0, 0, 0]); }
   if (SELF === 'say') person(900, 800, { say: 'mind the step' });
   footnote('Illustrative: one made-up door.');
   finish();

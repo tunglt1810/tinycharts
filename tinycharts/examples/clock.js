@@ -14,8 +14,18 @@ const NAMES = {
   garden: 'the garden', supper: 'supper', night: 'the light is on', late_oil: 'oil by lantern',
 };
 const HOUR = { sleep: 0, watch: 3, dawn: 6, lens: 9, radio: 12, foghorn: 13.5, garden: 15, supper: 18, night: 21, late_oil: 21 };
-let AT = 'sleep', H = 0, WALK = false;
-let V = { oil: 1, lit: true };
+// the tank holds two nights of oil; it starts with one
+const LOGIC = {
+  init: { oil: 1, lit: true },
+  guard: { 'tank not full': v => v.oil < 2, 'lamp burns': v => v.lit },
+  effect: {
+    sunrise: v => ({ ...v, lit: false }),
+    'carry oil up': v => ({ ...v, oil: v.oil + 1 }),
+    'light the lamp': v => ({ ...v, lit: v.oil > 0, oil: Math.max(0, v.oil - 1) }),
+    'oil by lantern': v => ({ ...v, lit: true }),
+  },
+};
+let AT = 'sleep', V = LOGIC.init, H = 0, WALK = false;
 
 // an hour as a world point on the plinth: midnight at the back, clockwise
 const pt = (h, r, z = 0) => { const a = h / 24 * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a), k = Math.SQRT1_2; return [r * (-c + s) * k, r * (-c - s) * k, z]; };
@@ -125,13 +135,14 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(4); ctx.state(AT); };
+  const redraw = () => { draw(4); ctx.state(AT, V); };
   // the keeper steps out of his scene to the rim, walks it in one go, the
   // floor hand and the dial with him, and steps into the next scene; the
   // camera keeps him in view
-  const go = (to, change = () => {}) => {
+  const go = next => {
+    const to = next.at;
     // he stands up to walk
-    WALK = true; draw(4); ctx.state(AT);
+    WALK = true; redraw();
     const h0 = H, h1 = HOUR[to] + (HOUR[to] < h0 ? 24 : 0), keeper = $('keeper'), handEl = $('hand');
     const s0 = spot(AT), s1 = spot(to), [kx, ky] = P(...s0), ms = Math.max(1600, (h1 - h0) * 520 + 600);
     const ringAt = h => pt(h + 0.6, R - 70), ra = ringAt(h0), rb = ringAt(h1), mix = (p, q, u) => [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u];
@@ -153,56 +164,54 @@ function init(ctx) {
       // the drawn handEl is a filled stroke; while it turns it is a plain line
       if (l) { l.setAttribute('d', pathOf([a, b])); l.setAttribute('fill', 'none'); l.setAttribute('stroke', RED); l.setAttribute('stroke-width', '3'); l.setAttribute('stroke-linecap', 'round'); }
       if (c) { c.setAttribute('cx', n1(b[0])); c.setAttribute('cy', n1(b[1])); }
-    }, () => { change(); WALK = false; AT = to; H = HOUR[to]; redraw(); ctx.track($('keeper'), 760); });
+    }, () => { WALK = false; ({ at: AT, v: V } = next); H = HOUR[to]; redraw(); ctx.track($('keeper'), 760); });
   };
-  const NEXT = { sleep: 'watch', watch: 'dawn', dawn: 'lens', lens: 'radio', radio: 'garden', foghorn: 'garden', garden: 'supper', late_oil: 'night', night: 'sleep' };
+  const NEXT = { watch: 'sunrise', foghorn: 'fog lifts', supper: 'light the lamp', late_oil: 'oil by lantern' };
   const SAY = {
     watch: 'Three o’clock. Wind the weights, trim the wick.', dawn: 'Six. Sunrise: the lamp goes out, the kettle goes on.',
     lens: 'Nine. The lens gets its cloth, every day.', radio: 'Noon. Wind from the west, sea calm. Into the log.',
     garden: 'Three o’clock. The beans, the goat, the oil store.', supper: 'Six. Supper.', sleep: 'Midnight. Asleep, under the light.',
+    night: 'Sunset. The lamp is lit. One night of oil burns.', late_oil: 'Sunset, and the tank is dry. Down to the store and up again, by lantern.',
   };
 
   ctx.button('next step', () => {
-    if (AT === 'foghorn') { ctx.say('The fog lifts. Back to the garden.'); return go('garden'); }
-    if (AT === 'supper') {
-      if (V.oil > 0) { ctx.say('Sunset. The lamp is lit. One night of oil burns.'); return go('night', () => { V.lit = true; V.oil--; }); }
-      ctx.say('Sunset, and the tank is dry. Down to the store and up again, by lantern.');
-      return go('late_oil', () => { V.lit = false; });
-    }
-    if (AT === 'late_oil') { ctx.say('Lit at last, half an hour late.'); V.lit = true; AT = 'night'; return redraw(); }
-    const to = NEXT[AT];
-    ctx.say(SAY[to] || NAMES[to]);
-    go(to, () => { if (to === 'dawn') V.lit = false; });
+    const to = ctx.fire(NEXT[AT] || 'next step', AT, V);
+    if (AT === 'late_oil') { ctx.say('Lit at last, half an hour late.'); ({ at: AT, v: V } = to); return redraw(); }
+    ctx.say(AT === 'foghorn' ? 'The fog lifts. Back to the garden.' : SAY[to.at]);
+    go(to);
   });
   ctx.button('fog rolls in', () => {
-    if (AT !== 'radio') return ctx.no(AT === 'foghorn' ? 'The horn is going already.' : 'The log says fog only at noon, in this story.');
+    const to = ctx.fire('fog rolls in', AT, V);
+    if (!to) return ctx.no(AT === 'foghorn' ? 'The horn is going already.' : 'The log says fog only at noon, in this story.');
     ctx.say('Fog from the sea. The horn every thirty seconds.');
-    go('foghorn');
+    go(to);
   });
   ctx.button('carry oil up', () => {
-    if (AT !== 'garden') return ctx.no('The oil store is down in the garden.');
-    if (V.oil >= 2) return ctx.no('The tank is full. Two nights of oil is all it holds.');
-    V.oil++; redraw(); ctx.hop($('keeper'));
+    const to = ctx.fire('carry oil up', AT, V);
+    if (!to) return ctx.no(AT === 'garden' ? 'The tank is full. Two nights of oil is all it holds.' : 'The oil store is down in the garden.');
+    V = to.v; redraw(); ctx.hop($('keeper'));
     ctx.say(`One can up the stairs. ${V.oil} nights of oil now.`);
   });
   ctx.hint('Press Play all, or next step. Forget the oil and see.');
   redraw();
 
-  const STORY = ['sleep', 'watch', 'dawn', 'lens', 'radio', 'foghorn', 'garden', 'supper', 'night', 'sleep', 'watch', 'dawn', 'lens', 'radio', 'garden', 'supper', 'late_oil', 'night', 'sleep'];
+  // a day with fog, then a day when nobody carries the oil up
+  const n = 'next step', STORY = ctx.run([n, 'sunrise', n, n, 'fog rolls in', 'fog lifts', n, 'light the lamp', n, n, 'sunrise', n, n, n, n, 'light the lamp', 'oil by lantern', n]);
+  let si = -1;
   return {
     goto(id, play) {
-      if (id === 'late_oil') V = { oil: 0, lit: false };
-      if (['night', 'sleep', 'watch'].includes(id)) V.lit = true;
-      if (['dawn', 'lens', 'radio', 'foghorn', 'garden', 'supper'].includes(id)) V.lit = false;
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
+      si = j;
       ctx.say(NAMES[id] + '.');
-      if (play && id !== AT) go(id);
-      else { AT = id; H = HOUR[id]; redraw(); }
+      if (play && id !== AT) go(STORY[j]);
+      else { ({ at: AT, v: V } = STORY[j]); H = HOUR[id]; redraw(); }
     },
     tick(t) {
       const boat = $('boat'), beam = $('beam');
       if (boat) boat.setAttribute('transform', `translate(${n1(((t * 30) % 1400) - 700)} 0)`);
       if (beam) { const [sx, sy] = P(0, 0, 227); beam.setAttribute('transform', `rotate(${n1((t * 40) % 360)} ${n1(sx)} ${n1(sy)})`); }
     },
-    story: STORY,
+    story: STORY.map(s => s.at),
   };
 }

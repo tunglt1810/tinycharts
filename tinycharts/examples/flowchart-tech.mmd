@@ -29,15 +29,19 @@ stateDiagram-v2
   cart --> identified: as guest
   identified --> address: next step
   address --> addr_ok: validate
+  address --> addr_ok: a wrong postcode
   addr_ok --> method: [valid address]
   addr_ok --> address_bad: [else]
   address_bad --> address: fix it
   method --> paying: next step
   paying --> pay_ok: charge card
+  paying --> pay_ok: the bank declines
   pay_ok --> challenge: [card accepted]
   pay_ok --> declined: [else]
   declined --> paying: retry [tries left]
+  declined --> paying: another card
   challenge --> sca_ok: answer 3DS
+  challenge --> sca_ok: 3DS times out
   sca_ok --> fraud: [3DS passed]
   sca_ok --> sca_failed: [else]
   sca_failed --> paying: another card
@@ -47,6 +51,7 @@ stateDiagram-v2
   review --> reserving: approve
   review --> refunded: reject
   reserving --> stock_ok: hold stock
+  reserving --> stock_ok: the last unit sells
   stock_ok --> before_ship: [in stock]
   stock_ok --> out_of_stock: [else]
   out_of_stock --> refunded: refund

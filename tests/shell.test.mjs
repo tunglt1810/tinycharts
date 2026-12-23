@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { dumpDom } from '../tinycharts/build/chrome.mjs';
+import { dumpDom } from './chrome.mjs';
 
 const OUT = path.resolve('.tmp/test');
 const page = (name, hash) => pathToFileURL(path.join(OUT, name + '.html')).href + hash;
@@ -42,26 +42,6 @@ test('a press during an animation never stacks', async () => {
 test('a fifth button throws', async () => {
   const dom = await dumpDom(page('door5', ''));
   assert.match(dom, /At most 4 event buttons/);
-});
-
-test('audit lists text off the sheet', async () => {
-  const dom = await dumpDom(page('door', '#selftest=overflow&audit=1'));
-  assert.match(pre(dom, 'audit') || '', /off sheet/);
-});
-
-test('a clean sheet passes the audit', async () => {
-  const dom = await dumpDom(page('door', '#audit=1'));
-  assert.equal(pre(dom, 'audit'), '');
-});
-
-test('audit lists text on top of other text', async () => {
-  const dom = await dumpDom(page('door', '#selftest=overlap&audit=1'));
-  assert.match(pre(dom, 'audit') || '', /overlap: "one note" and "another"/);
-});
-
-test('a lit state passes the audit (its overlay covers its own text)', async () => {
-  const dom = await dumpDom(page('door', '#state=open&audit=1'));
-  assert.equal(pre(dom, 'audit'), '');
 });
 
 test('bare pages keep the whole sheet in view, even when the sheet follows', async () => {
@@ -116,13 +96,6 @@ test('a sheet focus with a hold does not undo the reader zoom', async () => {
 test('a click that shakes a little is not a drag, a real drag is', async () => {
   assert.equal(pre(await dumpDom(page('door', '#selftest=jitter')), 'selftest'), '250%');
   assert.equal(pre(await dumpDom(page('door', '#selftest=pan')), 'selftest'), '170%');
-});
-
-test('audit=all audits every state, each line named by its state', async () => {
-  assert.equal(pre(await dumpDom(page('door', '#audit=all')), 'audit'), '');
-  const lines = pre(await dumpDom(page('door', '#audit=all&selftest=overlap')), 'audit');
-  assert.match(lines, /^shut: overlap/m);
-  assert.match(lines, /^open: overlap/m);
 });
 
 test('the paper grid fades out near the edges, in the page and the export', async () => {

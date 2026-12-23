@@ -11,7 +11,13 @@ const BONES = [
 ];
 const CULPRIT = 4;
 const NAMES = { unchecked: 'nothing checked yet', checking: 'checking the bones', explained: 'the cause is found' };
-let AT = 'unchecked', N = 0;
+// n: bones checked so far, in order
+const LOGIC = {
+  init: { n: 0 },
+  guard: { 'all six checked': v => v.n === BONES.length },
+  effect: { 'check next bone': v => ({ n: v.n + 1 }), 'bake again': () => LOGIC.init },
+};
+let AT = 'unchecked', V = LOGIC.init;
 
 const tip = i => { const top = i < 3, x = ROOTS[i % 3]; return [x - LEAN, top ? SPINE - RISE : SPINE + RISE]; };
 const along = (i, f) => { const [tx, ty] = tip(i), x = ROOTS[i % 3]; return [x + (tx - x) * f, SPINE + (ty - SPINE) * f]; };
@@ -28,7 +34,7 @@ function picture(i, sx, sy) {
 }
 
 function bone(i) {
-  const top = i < 3, done = i < N, inn = done && i === CULPRIT, b = BONES[i], [tx, ty] = tip(i), x = ROOTS[i % 3];
+  const top = i < 3, done = i < V.n, inn = done && i === CULPRIT, b = BONES[i], [tx, ty] = tip(i), x = ROOTS[i % 3];
   line([[x, SPINE], [tx, ty]], { w: inn ? 2.6 : 1.5, col: inn ? RED : INK, over: 0 });
   // two ribs with the evidence, filled in once the bone is checked
   b.ev.forEach((ev, k) => {
@@ -60,7 +66,7 @@ function head() {
   box(-46, -30, 0, 92, 60, 6, { left: PAL.wood, top: '#d8b98e', marks: false });
   turn(0, 0, 6, [[34, 0], [34, 8], [26, 14], [0, 16]], '#c99a5c', { seam: false });
   OX = 700; OY = 0;
-  _text(hx + 115, SPINE + 76, `${N} of 6 checked`, { size: 14, col: LEAD, anchor: 'middle' });
+  _text(hx + 115, SPINE + 76, `${V.n} of 6 checked`, { size: 14, col: LEAD, anchor: 'middle' });
 }
 
 function draw(seed) {
@@ -81,13 +87,13 @@ function draw(seed) {
   }));
   title('a fishbone', 'Why the bread did not rise');
   subtitle('six causes, each ruled in or out');
-  status(`${N} of 6 checked`, N < 6 ? (N ? `${BONES[N - 1].cap.toLowerCase()} checked last` : NAMES.unchecked) : 'the water was too hot');
+  status(`${V.n} of 6 checked`, V.n < 6 ? (V.n ? `${BONES[V.n - 1].cap.toLowerCase()} checked last` : NAMES.unchecked) : 'the water was too hot');
   footnote('Illustrative: one made-up loaf. Yeast dies in water much past 50 °C.');
   finish();
 }
 
 function init(ctx) {
-  const redraw = () => { draw(24); ctx.state(AT); };
+  const redraw = () => { draw(24); ctx.state(AT, V); };
   // a lens runs from the spine up the bone to its label; the verdict lands when it gets there
   const look = (i, then) => {
     const [tx, ty] = tip(i), x = ROOTS[i % 3], g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -100,38 +106,38 @@ function init(ctx) {
     ctx.hop(document.getElementById('pic' + i));
   };
   ctx.button('check next bone', () => {
-    if (AT === 'explained') return ctx.no('All six are checked. Bake again.');
-    const i = N;
+    const to = ctx.fire('check next bone', AT, V), i = V.n;
+    if (!to) return ctx.no('All six are checked. Bake again.');
     look(i, () => {
-      N++;
-      AT = N === 6 ? 'explained' : 'checking';
+      ({ at: AT, v: V } = to);
       land(i);
       ctx.say(i === CULPRIT ? `${BONES[i].cap}: ruled in. ${BONES[i].ev.join('; ')}.` : `${BONES[i].cap}: ruled out. ${BONES[i].ev[0]}.`);
     });
   });
   ctx.button('explain the bread', () => {
-    if (AT !== 'explained') return ctx.no(`Check all six bones first: ${N} of 6 so far.`);
+    if (AT !== 'explained') return ctx.no(`Check all six bones first: ${V.n} of 6 so far.`);
     ctx.say('The kettle water was 70 °C. It killed the yeast, so nothing made the gas to lift the dough.');
   });
   ctx.button('bake again', () => {
-    if (AT !== 'explained') return ctx.no('Finish the checks first.');
-    N = 0; AT = 'unchecked'; ctx.say('A new loaf, with hand-warm water this time.'); redraw();
+    const to = ctx.fire('bake again', AT, V);
+    if (!to) return ctx.no('Finish the checks first.');
+    ({ at: AT, v: V } = to); ctx.say('A new loaf, with hand-warm water this time.'); redraw();
   });
   ctx.hint('Press Play all, or check next bone.');
   redraw();
 
-  const STORY = [['unchecked', 0], ['checking', 1], ['checking', 2], ['checking', 3], ['checking', 4], ['checking', 5], ['explained', 6]];
+  const STORY = ctx.run(BONES.map(() => 'check next bone'));
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const n = STORY[j][1], say = () => ctx.say(n ? `${BONES[n - 1].cap}: ruled ${n - 1 === CULPRIT ? 'in' : 'out'}.` : NAMES.unchecked + '.');
-      if (play && n) { N = n - 1; AT = N ? 'checking' : 'unchecked'; redraw(); return look(n - 1, () => { N = n; AT = id; land(n - 1); say(); }); }
-      N = n; AT = id; say();
+      const { n } = STORY[j].v, say = () => ctx.say(n ? `${BONES[n - 1].cap}: ruled ${n - 1 === CULPRIT ? 'in' : 'out'}.` : NAMES.unchecked + '.');
+      if (play && n) { ({ at: AT, v: V } = STORY[j - 1]); redraw(); return look(n - 1, () => { ({ at: AT, v: V } = STORY[j]); land(n - 1); say(); }); }
+      ({ at: AT, v: V } = STORY[j]); say();
       redraw();
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

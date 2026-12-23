@@ -37,15 +37,20 @@ A chain of 7–10 simple states. One choice with guards, or two events from one 
 
 From the original (Free edition): 9 states, 6 doodle stations, 7 people, 8 route words, 3 buttons, a token with a red trail. The example sheet reaches at least these counts.
 
+A short flow places its tags by hand, because the split and the pictures round the chain need it. `flowOf` is for a long flow.
+
 ## A long technical flow
 
 **Example:** `examples/flowchart-tech.js`, a web shop checkout. Start it with `new.mjs flowchart-tech <dir>/<name>`.
 
-- The sheet is 2620 × 1620. The steps run down the middle as tags. The ways each step fails sit to the right of it, with the guard words beside them.
+- `flowOf` works out the places of the steps, the arrows and the boards from the `.mmd`, and the size of the sheet. Do not place them by hand. Write the statechart, the boards, and the picture on each board (`references/kit.md`, flow).
+- The steps run down the middle as tags. The ways each step fails sit to the right of it, with the guard words beside them.
 - Each service stands on its own board, four on each side, drawn with `tech()` so that its logo shows. A dotted link joins each step to the board of the service that does it. A pill on the board gives the service's own state.
 - A `message` envelope hops from board to board along the links as the token walks the steps. The camera follows.
 - A step with no fixed time gets an `hourglass` on the board of its service, for example a person who reviews an order. The sand runs while the flow is in that step.
 - A group state holds the steps that a cancel can stop.
+- `LOG` maps the event names of a real log to the statechart, for `make --log` (`references/sheet.md`, Replay a real log). `examples/flowchart-tech.log.jsonl` is a sample. If the person has no log, delete `LOG`.
+- `SIM` runs 1000 cases with times, odds and queues, and shows the bottleneck (`references/sheet.md`, What if). If the person has no numbers, delete `SIM`.
 - Four buttons: `next step`, the choice at the start, `it fails here` (the failure that fits the current step), and `cancel order`.
 
 **Density:** 20 states, 5 choices, 1 group state, 8 service boards, 9 people, 4 buttons, a token with a red trail, and an envelope.

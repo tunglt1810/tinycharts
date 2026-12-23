@@ -1,26 +1,17 @@
 // The rules for one jar on the shelf. Run with bun to write catalogue.json.
 import { fileURLToPath } from 'node:url';
-import { check, writeResult } from '../build/check-lib.mjs';
+import { check, sheetOf, writeResult } from '../build/check-lib.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-// the jar that keeps worst: apricot with no sugar, good for one week open, three spoons here to keep the run small
-export const KEEP = 1, SPOONS = 3;
+const { LOGIC, JARS } = sheetOf(HERE + 'catalogue.js', 'JARS');
 
 export const result = check({
   mmd: HERE + 'catalogue.mmd',
-  init: { w: 0, left: SPOONS },
-  guard: {
-    'last spoon': v => v.left === 0,
-    'past its weeks': v => v.w > KEEP,
-  },
-  effect: {
-    'open it': () => ({ w: 0, left: SPOONS }),
-    'a spoonful': v => ({ ...v, left: v.left - 1 }),
-    'a week later': v => ({ ...v, w: v.w + 1 }),
-    'a new jar': () => ({ w: 0, left: SPOONS }),
-  },
+  ...LOGIC,
+  // the jar that keeps worst
+  init: LOGIC.init[JARS.findIndex(([name]) => name === 'apricot, no sugar')],
   rules: [
-    { rule: 'Gone off only past its weeks', says: 'A jar goes off only when it has been open longer than its kind keeps.', holds: s => s.at !== 'mouldy' || s.w > KEEP },
+    { rule: 'Gone off only past its weeks', says: 'A jar goes off only when it has been open longer than its kind keeps.', holds: s => s.at !== 'mouldy' || s.w > s.keep },
     { rule: 'Eaten up only when empty', says: 'A jar is eaten up only after its last spoonful.', holds: s => s.at !== 'finished' || s.left === 0 },
     { rule: 'A sealed jar keeps', says: 'A jar with its lid on does not count the weeks.', holds: s => s.at !== 'sealed' || s.w === 0 },
   ],

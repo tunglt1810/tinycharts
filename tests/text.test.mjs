@@ -21,6 +21,14 @@ test('label text is escaped', () => {
   assert.match(k.out.join(''), /&lt;b>/);
 });
 
+test('fit makes a long text smaller, and leaves a short one as it is', () => {
+  const k = loadKit();
+  const size = (s, w) => { k.begin(1); k.faceText('left', 0, 0, 0, s, { size: 16, fit: w }); return +k.out.join('').match(/font-size="([\d.]+)"/)[1]; };
+  assert.equal(size('SHOP', 200), 16);
+  assert.ok(size('a rather long name', 100) < 16);
+  assert.equal(size('a name that no size can save', 10), 8, 'letters stay big enough to read');
+});
+
 test('footnote wraps a long line inside maxW', () => {
   const k = loadKit();
   k.begin(1);

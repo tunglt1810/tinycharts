@@ -15,19 +15,33 @@ const SAYS = {
   shower: 'Into the shower.', toilet: 'Flushed in the toilet.', washer: 'Into the washing machine.', kitchen: 'Out of the kitchen tap.', garden: 'Out of the garden hose.',
   sewer: 'Down the drain to the sewer.', soil: 'Into the soil, for the roots.',
 };
-let AT = 'meter';
-let V = { k: 7, saver: false, barrel: false };
 
+// litres a day for a house of three
 function flows(v) {
   const use = { shower: v.saver ? 54 : 90, toilet: 70, washer: 40, kitchen: 50, garden: 50 };
   const barrel = v.barrel ? 40 : 0, into = Object.values(use).reduce((a, b) => a + b, 0);
   return { use, src: { mains: into - barrel, barrel }, out: { sewer: into - use.garden, soil: use.garden }, total: into };
 }
+// litre k of ten is the one at (k + 0.5) tenths down the stack of uses
 function pick(v) {
   const f = flows(v), p = (v.k + 0.5) / 10 * f.total;
   let acc = 0;
   for (const u of USES) { acc += f.use[u]; if (p < acc) return { use: u, barrel: p >= f.total - f.src.barrel, p }; }
 }
+const LOGIC = {
+  init: { k: 7, saver: false, barrel: false },
+  guard: {
+    'from the barrel': v => pick(v).barrel,
+    'to the shower': v => pick(v).use === 'shower', 'to the toilet': v => pick(v).use === 'toilet',
+    'to the washer': v => pick(v).use === 'washer', 'to the kitchen': v => pick(v).use === 'kitchen',
+  },
+  effect: {
+    'next litre': v => ({ ...v, k: (v.k + 3) % 10 }),
+    'fit a saver shower head': v => ({ ...v, saver: !v.saver }),
+    'connect the rain barrel': v => ({ ...v, barrel: !v.barrel }),
+  },
+};
+let AT = 'meter', V = LOGIC.init;
 
 // where each node's bar starts, top to bottom in its column
 function layout(v) {
@@ -190,9 +204,9 @@ function dropAt(id, ly) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(19); ctx.state(AT); };
+  const redraw = () => { draw(19); ctx.state(AT, V); };
   const leg = (a, b, n = 28) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * ease(t)]; });
-  const go = (to, v = V) => {
+  const go = ({ at: to, v }) => {
     const L = layout(v), ly = litreY(L, v), A = dropAt(AT, ly), B = dropAt(to, ly);
     const land = () => { V = v; AT = to; redraw(); grow(1); };
     if (to === 'meter') return land();
@@ -206,42 +220,48 @@ function init(ctx) {
     d.style.transformBox = 'fill-box'; d.style.transformOrigin = '50% 100%';
     tween(ctx, 420, k => { const u = dir > 0 ? k : 1 - k; d.style.transform = `scale(${u.toFixed(3)})`; d.style.opacity = u.toFixed(3); }, then);
   };
+  const NEXT = { meter: 'next litre', mains: 'follow it', barrel: 'follow it', garden: 'into the soil', sewer: 'back to the meter', soil: 'back to the meter' };
+  const next = (at, v) => ctx.fire(NEXT[at] || 'down the drain', at, v);
   ctx.button('follow the litre', () => {
-    if (AT === 'meter') { const v = { ...V, k: (V.k + 3) % 10 }, k = pick(v); ctx.say(`Litre ${v.k + 1} of ten. ` + SAYS[k.barrel ? 'barrel' : 'mains']); return go(k.barrel ? 'barrel' : 'mains', v); }
-    if (AT === 'mains' || AT === 'barrel') { const u = pick(V).use; ctx.say(SAYS[u]); return go(u); }
-    if (USES.includes(AT)) { const to = AT === 'garden' ? 'soil' : 'sewer'; ctx.say(SAYS[to]); return go(to); }
-    ctx.say(SAYS.meter); go('meter');
+    const to = next(AT, V);
+    ctx.say((AT === 'meter' ? `Litre ${to.v.k + 1} of ten. ` : '') + SAYS[to.at]);
+    go(to);
   });
   ctx.button('fit a saver shower head', () => {
-    if (AT !== 'meter') return ctx.no('Change the house between litres, at the meter.');
-    V.saver = !V.saver; redraw();
+    const to = ctx.fire('fit a saver shower head', AT, V);
+    if (!to) return ctx.no('Change the house between litres, at the meter.');
+    V = to.v; redraw();
     ctx.say(V.saver ? 'Saver head on. The shower band shrinks from 90 to 54 L.' : 'Old head back on. 90 L in the shower.');
   });
   ctx.button('connect the rain barrel', () => {
-    if (AT !== 'meter') return ctx.no('Change the house between litres, at the meter.');
-    V.barrel = !V.barrel; redraw();
+    const to = ctx.fire('connect the rain barrel', AT, V);
+    if (!to) return ctx.no('Change the house between litres, at the meter.');
+    V = to.v; redraw();
     ctx.say(V.barrel ? 'Barrel on. 40 L of the garden water now comes from the roof.' : 'Barrel off. The garden takes mains water again.');
   });
   ctx.hint('Press Play all, or follow the litre. Try the saver head and the barrel.');
   redraw();
 
-  // [state, litre, saver, barrel]
-  const STORY = [['meter', 7, false, false], ['mains', 0, false, false], ['shower', 0, false, false], ['sewer', 0, false, false], ['meter', 0, false, false],
-    ['mains', 3, false, false], ['toilet', 3, false, false], ['sewer', 3, false, false], ['meter', 3, false, true],
-    ['mains', 6, false, true], ['washer', 6, false, true], ['sewer', 6, false, true], ['meter', 6, true, true],
-    ['barrel', 9, true, true], ['garden', 9, true, true], ['soil', 9, true, true], ['meter', 9, true, true],
-    ['mains', 7, true, true], ['kitchen', 7, true, true], ['sewer', 7, true, true], ['meter', 7, true, true]];
+  // five of the ten litres, one for each use; the barrel and the saver head
+  // come on the way
+  const SHOWN = [0, 3, 6, 9, 7], FIT = { 3: 'connect the rain barrel', 6: 'fit a saver shower head' };
+  let s = { at: 'meter', v: LOGIC.init };
+  const STORY = [s];
+  do {
+    s = next(s.at, s.v);
+    if (s.at === 'meter' && FIT[s.v.k]) s = ctx.fire(FIT[s.v.k], s.at, s.v);
+    if (SHOWN.includes(s.v.k)) STORY.push(s);
+  } while (s.at !== 'meter' || s.v.k !== 7);
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const [, k, saver, barrel] = STORY[j], v = { k, saver, barrel };
       ctx.say(SAYS[id]);
-      if (play && id !== AT) go(id, v);
-      else { V = v; AT = id; redraw(); }
+      if (play && id !== AT) go(STORY[j]);
+      else { ({ at: AT, v: V } = STORY[j]); redraw(); }
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

@@ -21,11 +21,26 @@ const WATER = { yy: 'water_bp', yn: 'water_bn', ny: 'water_sp', nn: 'water_sn' }
 const SHELF = 880, END = { potted: [640, 1100, 230], high_shelf: [1120, 1100, 220], done: [250, 1100, 200] };
 const END_TEXT = { potted: ['potted', 'in the room'], high_shelf: ['high shelf', 'out of reach'], done: ['all done', 'three rooms'] };
 const BACK = 1368;
-let AT = 'light';
-let V = { path: '', plant: '', pets: false, rooms: 0, kitten: false, trail: [] };
 
 const plantX = i => [145, 285, 455, 595, 805, 945, 1115, 1255][i];
 const plantOf = path => PLANTS.findIndex(p => p[0] === path);
+const petSafe = path => PLANTS[plantOf(path)][3];
+// path: the answers so far, y or n; plant: the answers that led to the plant
+const answer = a => v => {
+  const path = v.path + a;
+  return path.length < 3 ? { ...v, path } : { ...v, path, plant: path, pets: path[1] === 'y', rooms: v.rooms + 1 };
+};
+const LOGIC = {
+  init: { path: '', plant: '', pets: false, rooms: 0 },
+  guard: { 'plant is pet-safe': v => petSafe(v.plant), 'a room is left': v => v.rooms < 3 },
+  effect: {
+    yes: answer('y'), no: answer('n'),
+    'a kitten comes': v => ({ ...v, pets: true }),
+    'next room': v => ({ ...v, path: '', plant: '', pets: false }),
+    'start again': v => ({ ...v, rooms: 0 }),
+  },
+};
+let AT = 'light', V = { ...LOGIC.init, kitten: false, trail: [] };
 const top = id => CARDS[id] ? [CARDS[id][0], CARDS[id][1] - CH / 2] : [END[id][0], END[id][1] - 32];
 const bot = id => [CARDS[id][0], CARDS[id][1] + CH / 2];
 const left = id => [END[id][0] - END[id][2] / 2, END[id][1]];
@@ -274,9 +289,9 @@ function way(from, to, path = V.path) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(13); ctx.state(AT); };
-  const go = (to, change = () => {}, path = V.path) => {
-    const legs = pathFor(AT, to, path), pts = legs.length ? [tok(AT), ...legs.flat(), tok(to)] : way(AT, to, path);
+  const redraw = () => { draw(13); ctx.state(AT, V); };
+  const go = next => {
+    const to = next.at, path = next.v.path || V.path, legs = pathFor(AT, to, path), pts = legs.length ? [tok(AT), ...legs.flat(), tok(to)] : way(AT, to, path);
     // the red line grows along the tree's lines just behind the token
     const grow = legs.map(leg => {
       const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -292,64 +307,55 @@ function init(ctx) {
       let d = k * total;
       for (const [el, L] of grow) { el.setAttribute('stroke-dashoffset', n1(Math.max(0, L - d))); d -= L; }
     }, then: () => {
-      V.trail.push(...legs); change(); const was = AT; AT = to; redraw();
+      const was = AT, fresh = to === 'light' || to === 'done';
+      AT = to; V = { ...next.v, kitten: to === 'high_shelf', trail: fresh ? [] : [...V.trail, ...legs] }; redraw();
       if (CARDS[was]) for (const f of document.querySelectorAll(`#art .fog[data-depth="${V.path.length}"]`)) tween(ctx, 700, k => f.setAttribute('opacity', (0.68 * k).toFixed(3)));
       if (to === 'potted' && CARDS[was]) { const i = plantOf(V.plant); arrive(ctx, $('picked'), at(plantX(i), SHELF), at(END.potted[0] - 82, END.potted[1] + 22)); }
       if (to === 'high_shelf') arrive(ctx, $('picked'), at(END.potted[0] - 82, END.potted[1] + 22), at(END.high_shelf[0] - 70, END.high_shelf[1] + 22));
     } });
   };
-  const answer = a => {
-    if (!CARDS[AT]) return ctx.no(AT === 'done' ? 'Every room has a plant. Start again.' : 'This room has its plant. Press next room.');
-    const path = V.path + a;
-    if (path.length < 3) {
-      const to = KIDS[AT][a === 'y' ? 0 : 1];
-      ctx.say(AT === 'light' ? (a === 'y' ? 'A bright window. Sun lovers only.' : 'Shade. Leaves that cope with little light.') : (a === 'y' ? 'Pets in the room: only pet-safe plants.' : 'No pets: every plant of this half is fine.'));
-      return go(to, () => { V.path = path; });
-    }
-    const p = PLANTS[plantOf(path)];
-    ctx.say(`A ${p[1]}. ${p[3] ? 'Safe with pets.' : 'Fine here, but bad for cats and dogs.'}`);
-    go('potted', () => { V.path = path; V.plant = path; V.pets = path[1] === 'y'; V.rooms++; }, path);
+  const reply = event => {
+    const to = ctx.fire(event, AT, V);
+    if (!to) return ctx.no(AT === 'done' ? 'Every room has a plant. Start again.' : 'This room has its plant. Press next room.');
+    const p = PLANTS[plantOf(to.v.plant)], yes = event === 'yes';
+    ctx.say(p ? `A ${p[1]}. ${p[3] ? 'Safe with pets.' : 'Fine here, but bad for cats and dogs.'}`
+      : AT === 'light' ? (yes ? 'A bright window. Sun lovers only.' : 'Shade. Leaves that cope with little light.') : (yes ? 'Pets in the room: only pet-safe plants.' : 'No pets: every plant of this half is fine.'));
+    go(to);
   };
-  ctx.button('yes', () => answer('y'));
-  ctx.button('no', () => answer('n'));
+  ctx.button('yes', () => reply('yes'));
+  ctx.button('no', () => reply('no'));
   ctx.button('a kitten comes', () => {
-    if (AT !== 'potted') return ctx.no(CARDS[AT] ? 'Pick a plant for this room first.' : 'The kitten is here already.');
-    V.kitten = true; V.pets = true;
-    const safe = PLANTS[plantOf(V.plant)][3];
-    if (safe) { ctx.say('A kitten moves in. The plant is pet-safe: it stays.'); redraw(); return ctx.hop($('kitten')); }
+    const to = ctx.fire('a kitten comes', AT, V);
+    if (!to) return ctx.no(CARDS[AT] ? 'Pick a plant for this room first.' : AT === 'done' ? 'Every room has a plant. Start again.' : 'The kitten is here already.');
+    if (to.at === AT) { V = { ...to.v, kitten: true }; ctx.say('A kitten moves in. The plant is pet-safe: it stays.'); redraw(); return ctx.hop($('kitten')); }
     ctx.say('A kitten moves in, and this plant is bad for cats. Up on the high shelf.');
-    go('high_shelf');
+    go(to);
   });
   ctx.button('next room', () => {
-    if (AT === 'done') { ctx.say('A new flat, three empty rooms.'); return go('light', () => { V = { path: '', plant: '', pets: false, rooms: 0, kitten: false, trail: [] }; }); }
-    if (CARDS[AT]) return ctx.no('Answer the question first. This room has no plant yet.');
-    if (V.rooms >= 3) { ctx.say('Three rooms, three plants. Done.'); return go('done'); }
-    ctx.say(`On to room ${V.rooms + 1}.`);
-    go('light', () => { V.path = ''; V.plant = ''; V.pets = false; V.kitten = false; V.trail = []; });
+    const to = ctx.fire(AT === 'done' ? 'start again' : 'next room', AT, V);
+    if (!to) return ctx.no('Answer the question first. This room has no plant yet.');
+    ctx.say(AT === 'done' ? 'A new flat, three empty rooms.' : to.at === 'done' ? 'Three rooms, three plants. Done.' : `On to room ${V.rooms + 1}.`);
+    go(to);
   });
   ctx.hint('Press Play all, or answer yes or no.');
   redraw();
 
   // Play all: one new flat, three rooms, then a fourth answer path in the next
-  const STORY = ['light', 'pets_b', 'water_bn', 'potted', 'high_shelf', 'light', 'pets_b', 'water_bp', 'potted', 'light', 'pets_s', 'water_sn', 'potted', 'done', 'light', 'pets_s', 'water_sp', 'potted'];
-  const PICK = { 3: 'yny', 8: 'yyy', 12: 'nnn', 17: 'nyy' };
-  const ROOMS = { 3: 1, 4: 1, 8: 2, 12: 3, 13: 3, 17: 1 };
+  const STORY = ctx.run(['yes', 'no', 'yes', 'a kitten comes', 'next room', 'yes', 'yes', 'yes', 'next room', 'no', 'no', 'no', 'next room', 'start again', 'no', 'yes', 'yes']);
   let si = 0;
   return {
     goto(id, play) {
-      let j = play ? STORY.indexOf(id, si + 1) : -1;
-      if (j < 0) j = STORY.indexOf(id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const pick = PICK[j] || (id === 'high_shelf' ? PICK[j - 1] : '');
-      const path = { light: '', pets_b: 'y', pets_s: 'n' }[id] ?? (CARDS[id] ? Object.keys(WATER).find(k => WATER[k] === id) : pick);
-      const data = { path, plant: pick, pets: !!pick && (pick[1] === 'y' || id === 'high_shelf'), rooms: id === 'done' ? 3 : ROOMS[j] ?? (j < 5 ? 0 : j < 9 ? 1 : j < 14 ? 2 : 0), kitten: id === 'high_shelf' };
+      const to = STORY[j];
       ctx.say(CARDS[id] ? CARDS[id][3] : END_TEXT[id].join(', ') + '.');
-      if (play && id !== AT) go(id, () => { V = { ...data, trail: id === 'light' ? [] : V.trail }; }, pick);
-      else { V = { ...data, trail: id === 'done' ? [] : routeTo(id, data.path) }; AT = id; redraw(); }
+      if (play && id !== AT) go(to);
+      else { AT = id; V = { ...to.v, kitten: id === 'high_shelf', trail: id === 'done' ? [] : routeTo(id, to.v.path) }; redraw(); }
     },
     tick(t) {
       const o = $('owner'); if (o) o.setAttribute('transform', `translate(${n1(Math.sin(t * 0.8) * 10)} 0)`);
     },
-    story: STORY,
+    story: STORY.map(s => s.at),
   };
 }

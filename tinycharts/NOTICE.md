@@ -4,10 +4,12 @@ Tinycharts is a personal-use skill. It is a fan-made reverse-engineering of tiny
 
 - The pen, the pencil tooth and the doll are ported from statechart-art, https://github.com/kevintngo/statechart-art.
 - The flow chart in the logic panel is drawn by pele, https://pele.run (https://github.com/kepano/pele).
-- Fonts, under the SIL Open Font License 1.1 (full text in `fonts/OFL-*.txt`), Latin subsets from Google Fonts:
+- Fonts, under the SIL Open Font License 1.1 (full text in `fonts/OFL-*.txt`), subsets from Google Fonts:
   - Young Serif (titles): Copyright 2023 The Young Serif Project Authors.
   - Gaegu (hand lettering): Copyright 2018 The Gaegu Project Authors.
   - DM Sans (page buttons and bars): Copyright 2014 The DM Sans Project Authors.
+  - Fraunces (titles in Vietnamese): Copyright 2018 The Fraunces Project Authors.
+  - Playpen Sans (hand lettering in Vietnamese): Copyright 2023 The Playpen Sans Project Authors.
 
 ## statechart-art
 

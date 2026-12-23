@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { shot } from './chrome.mjs';
+import { build } from '../tinycharts/build/build.mjs';
+import { check } from '../tinycharts/build/check-lib.mjs';
+import { openPage } from '../tinycharts/build/page.mjs';
+import { layout } from '../tinycharts/build/letters.mjs';
 
 const DIR = path.resolve('.tmp/test/export');
 const HTML = path.join(DIR, 'door.html');
@@ -29,9 +36,61 @@ test('the SVG carries its fonts and the state', () => {
   assert.equal((s.match(/class="on"/g) || []).length, 1, 'only the lit state keeps its marks');
 });
 
-test('rsvg-convert reads the SVG', () => {
-  execFileSync('rsvg-convert', ['-o', path.join(DIR, 'one', 'check.png'), path.join(DIR, 'one', 'door-open.svg')]);
+test('another SVG reader opens the SVG', async () => {
+  const img = await loadImage(path.join(DIR, 'one', 'door-open.svg'));
+  assert.deepEqual([img.width, img.height], [1400, 1400]);
 });
+
+test('the PNG looks like the page in Chrome', () => sameAsChrome(HTML, 'open', path.join(DIR, 'one', 'door-open.png')));
+
+test('a sheet in Vietnamese has every letter from its own fonts, in the page, the PNG and the SVG', async () => {
+  const html = path.join(DIR, 'viet.html');
+  execFileSync(process.execPath, ['tinycharts/build/build.mjs', 'tests/fixtures/viet.js', '-o', html]);
+  execFileSync(process.execPath, ['tinycharts/build/export.mjs', html, '--state', 'cho', '-o', DIR]);
+  const families = s => [...new Set([...s.matchAll(/@font-face\{font-family:"([^"]+)"/g)].map(m => m[1]))].sort();
+  for (const f of [html, path.join(DIR, 'viet-cho.svg')]) assert.deepEqual(families(fs.readFileSync(f, 'utf8')), ['Fraunces', 'Playpen Sans']);
+  const page = await openPage(html, { bare: 1, state: 'cho' });
+  const used = new Set([...page.document.querySelectorAll('#art text')].flatMap(t => layout(t).letters.map(l => l.fam)));
+  page.close();
+  assert.deepEqual([...used].sort(), ['Fraunces', 'Playpen Sans']);
+  await sameAsChrome(html, 'cho', path.join(DIR, 'viet-cho.png'));
+});
+
+test('the page of a sheet in Vietnamese has no English around the sheet', async () => {
+  const js = path.join(DIR, 'khung.js'), html = path.join(DIR, 'khung.html');
+  fs.writeFileSync(js, fs.readFileSync('tests/fixtures/viet.js', 'utf8').replace("out.push('</g>'); });", "nowTag(700, 1180); out.push('</g>'); });"));
+  fs.writeFileSync(js.replace('.js', '.mmd'), 'stateDiagram-v2\n  [*] --> cho\n  cho --> cho: đợi [còn hàng]\n  cho --> cho: trả lại\n');
+  fs.writeFileSync(js.replace('.js', '.json'), JSON.stringify(check({ mmd: js.replace('.js', '.mmd'), init: { n: 0 }, guard: { 'còn hàng': v => v.n < 2 }, effect: { 'đợi': v => ({ n: v.n + 1 }), 'trả lại': () => ({ n: 0 }) }, limit: 50, rules: [{ rule: 'Hai lần', says: 'Không đợi quá hai lần.', holds: s => s.n <= 2 }], mutants: { 'còn hàng': true } })));
+  execFileSync(process.execPath, ['tinycharts/build/build.mjs', js, '-o', html, '--logic']);
+  const page = await (await openPage(html)).ready(10000), { document } = page;
+  document.getElementById('logicBtn').click();
+  assert.equal(document.documentElement.getAttribute('lang'), 'vi');
+  const words = [...document.querySelectorAll('#top, #side, #zoom, #logic, #art .now')].map(e => e.textContent + ' ' + [...e.querySelectorAll('[aria-label]')].map(x => x.getAttribute('aria-label')).join(' ')).join(' ');
+  assert.doesNotMatch(words, /\b(all|charts?|reset|show|hide|try|fit|zoom|close|previous|next|now|full|screen|rules?|states?|steps?|breaks?|holds?|guard|every|each|the)\b/i);
+  assert.match(words, /Chạy hết[\s\S]*Bỏ điều kiện còn hàng/);
+  page.close();
+});
+
+test('a sheet in English keeps its fonts, whatever language its comments are in', async () => {
+  const js = path.join(DIR, 'english.js');
+  fs.writeFileSync(js, '// Đây là cửa\n/* mở cửa */\n' + fs.readFileSync('tests/fixtures/door.js', 'utf8'));
+  const html = fs.readFileSync(await build({ files: [js], out: path.join(DIR, 'english.html') }), 'utf8');
+  assert.match(html, /font-family:"Gaegu"/);
+  assert.doesNotMatch(html, /Playpen/);
+});
+
+async function sameAsChrome(html, state, png) {
+  const ref = png + '.chrome.png';
+  await shot(pathToFileURL(html).href + '#bare=1&state=' + state, ref);
+  const [a, b] = await Promise.all([ref, png].map(async f => {
+    const c = createCanvas(1400, 1400).getContext('2d');
+    c.drawImage(await loadImage(f), 0, 0);
+    return c.getImageData(0, 0, 1400, 1400).data;
+  }));
+  let off = 0;
+  for (let i = 0; i < a.length; i += 4) if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 48) off++;
+  assert.ok(off / (1400 * 1400) < 0.01, `${off} pixels differ`);
+}
 
 test('--story writes one file per story step, numbered from 01', () => {
   assert.deepEqual(fs.readdirSync(path.join(DIR, 'story')).sort(), ['door-01-shut.svg', 'door-02-open.svg', 'door-03-shut.svg']);

@@ -190,10 +190,14 @@
       step(t0);
     }
   }
-  const finishAll = () => { for (const a of [...anims]) { anims.delete(a); a.finish(); } };
+  // The end of a move can start its next part, so finish those too. A sheet may
+  // also restart a move for ever, hence the limit.
+  const finishAll = () => { for (let i = 0; i < 20 && anims.size; i++) for (const a of [...anims]) { anims.delete(a); a.finish(); } };
   let nButtons = 0, pressed = null, timer = 0;
   const press = fn => () => {
     finishAll();
+    for (const el of fx.querySelectorAll('.refused, .load, .slow, .cases, .queue')) el.remove();
+    if ($('sim')) $('sim').hidden = true;
     clearTimeout(back);
     clearTimeout(timer);
     run(fn);
@@ -212,6 +216,8 @@
   addEventListener('error', e => fail(e.error || e.message));
   addEventListener('unhandledrejection', e => fail(e.reason));
 
+  const mc = CHARTS[key] ? machine({ ...CHARTS[key], initialOf: new Map(CHARTS[key].initialOf) }, sheet.logic) : null;
+  let shown = null;
   const ctx = {
     say: text => { $('status').textContent = text; },
     hint: text => { $('hint').textContent = text; },
@@ -233,11 +239,24 @@
       return b;
     },
     clear() {
-      for (const b of [...$('actions').querySelectorAll('button:not(.run):not(.reset)')]) b.remove();
+      for (const b of [...$('actions').querySelectorAll('button:not(.run):not(.replay):not(.sim):not(.reset)')]) b.remove();
       nButtons = 0;
       fx.innerHTML = '';
     },
-    state(id) {
+    // the statechart decides: where the event leads, or null when it is refused
+    fire: (event, from, v) => mc.fire(event, from, v),
+    // the states and the data of a story, from the start, one more for each event
+    run(events) {
+      const steps = [{ at: mc.enter(CHARTS[key].initial), v: sheet.logic.init }];
+      for (const e of events) {
+        const { at, v } = steps.at(-1), to = mc.fire(e, at, v);
+        if (!to) throw new Error(`run: "${e}" is refused at ${at}`);
+        steps.push(to);
+      }
+      return steps;
+    },
+    state(id, v) {
+      shown = { at: id, v };
       rollClocks();
       // a redraw in the same state draws new marks: they must not pop again
       const fresh = id !== stateId;
@@ -284,9 +303,200 @@
     },
   };
 
+  // ---- a real log (make --log): each line fires its event, and a line that the
+  // statechart refuses leaves a red mark where it happened
+  let steps = null;
+  // The "now" marks of a state are hidden or lit, and are not part of its place.
+  const boxOf = id => {
+    const bs = [...svg.querySelectorAll(`[data-state="${CSS.escape(id)}"] > :not(.on)`)].map(el => el.getBBox());
+    if (!bs.length) return null;
+    const x = Math.min(...bs.map(b => b.x)), y = Math.min(...bs.map(b => b.y));
+    return { x, y, width: Math.max(...bs.map(b => b.x + b.width)) - x, height: Math.max(...bs.map(b => b.y + b.height)) - y };
+  };
+  const nameOf = id => CHARTS[key].states.find(s => s.id === id).label;
+  function refusedMark(s, n) {
+    const a = boxOf(s.at), b = s.claims && boxOf(s.claims);
+    if (!a) return;
+    const x = a.x, y = a.y + a.height;
+    let way = '';
+    if (b) {
+      const right = b.x > a.x + a.width, left = b.x + b.width < a.x, down = b.y > a.y ? 1 : -1;
+      const p = [right ? a.x + a.width : a.x, a.y + a.height / 2], q = [left ? b.x + b.width : b.x, b.y + b.height / 2], out = right || left ? 0 : -110;
+      way = `<path d="M${p}C${[p[0] + out, p[1] + (out ? 0 : 60 * down)]} ${[q[0] + out, q[1] - (out ? 0 : 60 * down)]} ${q}" fill="none" stroke="#b5483b" stroke-width="4" stroke-dasharray="12 8" stroke-linecap="round"/><circle cx="${q[0]}" cy="${q[1]}" r="6" fill="#b5483b"/>`;
+    }
+    fx.insertAdjacentHTML('beforeend', `<g class="refused">${way}<circle cx="${x}" cy="${y}" r="17" fill="#b5483b" stroke="#faf6ee" stroke-width="3"/><text class="it" x="${x}" y="${y + 7}" font-size="21" text-anchor="middle" fill="#faf6ee">${n}</text></g>`);
+  }
+  function replayButton(playSteps) {
+    const { lines, events } = LOG_LINES, chart = { ...CHARTS[key], initialOf: new Map(CHARTS[key].initialOf) };
+    steps = replay(chart, mc, sheet.logic.init, lines, events);
+    const list = document.createElement('ol'), b = document.createElement('button');
+    list.id = 'log';
+    let n = 0;
+    const rows = steps.map(s => {
+      const li = document.createElement('li');
+      li.innerHTML = '<time></time><b></b><small></small>';
+      li.children[0].textContent = s.clock;
+      li.children[1].textContent = s.name;
+      li.children[2].textContent = s.unknown ? 'not in the map' : s.ok ? nameOf(s.at) : `${++n}. ${s.why}`;
+      li.className = s.unknown ? 'unknown' : s.ok ? '' : 'bad';
+      list.append(li);
+      return { li, n };
+    });
+    $('side').append(list);
+    b.className = 'replay';
+    b.textContent = '▶ Replay the log';
+    b.onclick = press(() => {
+      api.goto(mc.enter(chart.initial));
+      playSteps(steps.length, i => {
+        const s = steps[i], { li, n } = rows[i];
+        for (const r of rows) r.li.classList.toggle('now', r.li === li);
+        // scrollIntoView would scroll the whole page too
+        list.scrollTop = li.offsetTop - list.offsetTop - list.clientHeight / 2;
+        if (s.unknown) return ctx.say(`${s.clock} ${s.name}`);
+        if (s.ok) return api.move({ at: s.at, v: s.v }, s.jumped && `The log went on from "${nameOf(s.jumped)}".`);
+        refusedMark(s, n);
+        ctx.say(`${s.clock} ${s.name}: ${s.why}.`);
+      });
+    });
+    return b;
+  }
+
+  // ---- what if: many cases with the times, the odds and the hands of SIM. Each
+  // arrow gets as thick as its share of the cases, and the longest queue is red.
+  const span = min => (min < 1 ? '< 1 min' : min < 90 ? `${Math.round(min)} min` : min < 2880 ? `${(min / 60).toFixed(1)} h` : `${(min / 1440).toFixed(1)} days`);
+  function showLoad(arrows, cases) {
+    for (const g of svg.querySelectorAll('.arrow[data-way]')) {
+      const id = `${g.dataset.from}>${g.dataset.to}`, n = arrows[id] || 0, pts = g.dataset.way.split(' ').map(p => p.split(',').map(Number));
+      let el = [...fx.querySelectorAll('.load')].find(x => x.dataset.id === id);
+      if (!el) {
+        // the count stands right of an arrow that goes down, over or under one
+        // that goes across, and on the lane when the way to the lane is short
+        const [a, b, c] = pts, down = a[0] === b[0], back = b[0] < a[0], short = !down && c && Math.abs(b[0] - a[0]) < 40;
+        const [x, y] = short ? [b[0], (b[1] + c[1]) / 2 + 5] : down ? [a[0] + 18, (a[1] + b[1]) / 2 - 2] : [(a[0] + b[0]) / 2, a[1] + (back ? 20 : -8)];
+        fx.insertAdjacentHTML('beforeend', `<g class="load"><path d="M${pts.join('L')}" fill="none" stroke="#b5483b" stroke-opacity=".32" stroke-linejoin="round"/><text class="it" x="${x}" y="${y}" font-size="16"${down ? '' : ' text-anchor="middle"'} fill="#b5483b" stroke="#faf6ee" stroke-width="4" paint-order="stroke"/></g>`);
+        el = fx.lastElementChild;
+        el.dataset.id = id;
+      }
+      el.firstElementChild.style.strokeWidth = n ? 2 + 20 * Math.min(1, n / cases) : 0;
+      el.lastElementChild.textContent = n || '';
+    }
+  }
+  function showSlow(r) {
+    for (const el of fx.querySelectorAll('.slow, .cases, .queue')) el.remove();
+    const b = r.slow && boxOf(r.slow);
+    if (b) fx.insertAdjacentHTML('beforeend', `<rect class="slow" x="${b.x - 9}" y="${b.y - 9}" width="${b.width + 18}" height="${b.height + 18}" rx="6" fill="#b5483b" fill-opacity=".16" stroke="#b5483b" stroke-width="5"/>`);
+  }
+  // Plays a run in 16 s. The time is to scale, but a case crosses each arrow in
+  // half a second: to scale, it would be gone in one frame.
+  function playRun(r, live, then) {
+    const MS = 16000, CROSS = 500, end = r.ended.at(-1).t, ways = {}, arrows = {}, ends = {}, waiting = {};
+    for (const g of svg.querySelectorAll('.arrow[data-way]')) {
+      const pts = g.dataset.way.split(' ').map(p => p.split(',').map(Number)), far = [0];
+      pts.slice(1).forEach((p, i) => far.push(far[i] + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1])));
+      ways[`${g.dataset.from}>${g.dataset.to}`] = k => {
+        const d = k * far.at(-1), i = Math.max(1, far.findIndex(f => f >= d)), u = (d - far[i - 1]) / (far[i] - far[i - 1] || 1);
+        return [0, 1].map(n => (pts[i - 1][n] + (pts[i][n] - pts[i - 1][n]) * u).toFixed(1));
+      };
+    }
+    // One path holds all the dots, each a line of no length with a round end.
+    fx.insertAdjacentHTML('beforeend', '<path class="cases" fill="none" stroke="#b5483b" stroke-width="9" stroke-linecap="round"/>');
+    const dots = fx.lastElementChild, skip = Math.ceil(r.moved.length / 5000), spots = Object.fromEntries(Object.entries(r.states).filter(([, s]) => s.wait > 0).map(([id]) => {
+      fx.insertAdjacentHTML('beforeend', '<g class="queue"><path fill="none" stroke="#2b2a28" stroke-width="8" stroke-linecap="round"/><text class="it" font-size="18" text-anchor="end" fill="#b5483b" stroke="#faf6ee" stroke-width="4" paint-order="stroke"/></g>');
+      return [id, { el: fx.lastElementChild, b: boxOf(id) }];
+    }));
+    let i = 0, j = 0, q = 0, tail = 0, over = false;
+    const t0 = performance.now();
+    const step = now => {
+      const t = now / MS * end;
+      for (; i < r.moved.length && r.moved[i].t <= t; i++) arrows[r.moved[i].way] = (arrows[r.moved[i].way] || 0) + 1;
+      for (; j < r.ended.length && r.ended[j].t <= t; j++) ends[r.ended[j].at] = (ends[r.ended[j].at] || 0) + 1;
+      for (; q < r.queued.length && r.queued[q].t <= t; q++) waiting[r.queued[q].at] = (waiting[r.queued[q].at] || 0) + r.queued[q].by;
+      while (tail < i && r.moved[tail].t < t - CROSS / MS * end) tail++;
+      let d = '';
+      for (let k = Math.ceil(tail / skip) * skip; k < i; k += skip) { const w = ways[r.moved[k].way]; if (w) d += `M${w((t - r.moved[k].t) / end * MS / CROSS)}h0`; }
+      dots.setAttribute('d', d);
+      showLoad(arrows, r.cases);
+      // the queue stands under its step, two rows at most, with its number over the step
+      for (const [id, { el, b }] of Object.entries(spots)) if (b) {
+        const n = waiting[id] || 0, row = Math.floor(b.width / 11);
+        el.firstChild.setAttribute('d', Array.from({ length: Math.min(n, 2 * row) }, (_, k) => `M${b.x + 6 + (k % row) * 11} ${b.y + b.height + 10 + Math.floor(k / row) * 11}h0`).join(''));
+        el.lastChild.setAttribute('x', b.x + b.width); el.lastChild.setAttribute('y', b.y - 8);
+        el.lastChild.textContent = n ? `${n} waiting` : '';
+      }
+      live(t, ends, waiting);
+    };
+    const run = { finish() { if (over) return; over = true; anims.delete(run); showLoad(r.arrows, r.cases); showSlow(r); then(); } };
+    const frame = () => {
+      if (over) return;
+      const now = performance.now() - t0;
+      if (now >= MS) return run.finish();
+      step(now);
+      requestAnimationFrame(frame);
+    };
+    anims.add(run);
+    if (still) run.finish(); else frame();
+  }
+  function simButton() {
+    const sim = structuredClone(sheet.sim), chart = { ...CHARTS[key], initialOf: new Map(CHARTS[key].initialOf) }, simulate = simulator(chart, mc, sheet.logic.init, sim);
+    const b = document.createElement('button'), box = document.createElement('div'), noun = sim.noun || 'cases', title = `▶ What if: ${sim.cases} ${noun}`;
+    b.className = 'sim'; b.textContent = title;
+    box.id = 'sim'; box.hidden = true;
+    box.innerHTML = '<div class="knobs"></div><div class="result"></div><p class="source"></p>';
+    box.lastElementChild.textContent = sim.source;
+    const table = rows => box.children[1].replaceChildren(...rows.map(([k, v, bad]) => {
+      const p = document.createElement('p');
+      p.innerHTML = '<span></span><b></b>';
+      p.firstChild.textContent = k; p.lastChild.textContent = v;
+      p.classList.toggle('bad', !!bad);
+      return p;
+    }));
+    const report = r => {
+      table([
+        ...Object.entries(r.ends).sort((x, y) => y[1] - x[1]).map(([id, n]) => [nameOf(id), n]),
+        ['half are done in', span(r.half)], ['nine of ten are done in', span(r.most)],
+        ...Object.keys(sim.hands || {}).filter(id => r.states[id]).map(id => [`${nameOf(id)}: busy, mean wait`, `${Math.round(r.states[id].busy * 100)}%, ${span(r.states[id].wait / r.states[id].visits)}`, id === r.slow]),
+      ]);
+      ctx.say(r.slow ? `The longest queue is at "${nameOf(r.slow)}".` : 'No step has a long queue.');
+    };
+    // While a slider moves, the end result shows at once. When it stops, the run plays.
+    const refresh = () => { finishAll(); const r = simulate(sim); showLoad(r.arrows, r.cases); showSlow(r); report(r); };
+    const start = () => {
+      finishAll();
+      const r = simulate(sim), order = Object.keys(r.ends).sort((x, y) => r.ends[y] - r.ends[x]);
+      for (const el of fx.querySelectorAll('.slow')) el.remove();
+      ctx.say(`${sim.cases} ${noun}…`);
+      playRun(r, (t, ends, waiting) => table([
+        ['time in the model', span(t)], ...order.map(id => [nameOf(id), ends[id] || 0]),
+        ...Object.keys(sim.hands || {}).filter(id => r.states[id]).map(id => [`${nameOf(id)}: waiting now`, waiting[id] || 0, waiting[id] > 9]),
+      ]), () => report(r));
+    };
+    for (const k of sim.knobs || []) {
+      const path = k.of.split('.'), last = path.pop(), at = path.reduce((o, p) => o[p], sim), l = document.createElement('label');
+      l.innerHTML = '<span></span><b></b><input type="range">';
+      const [text, value, input] = l.children, show = () => { value.textContent = at[last] + (k.unit || ''); };
+      text.textContent = k.text;
+      for (const a of ['min', 'max']) input.setAttribute(a, k[a]);
+      input.setAttribute('step', k.step || 1);
+      input.setAttribute('value', at[last]);
+      input.addEventListener('input', () => run(() => { at[last] = +input.value; show(); refresh(); }));
+      input.addEventListener('change', () => run(start));
+      show();
+      box.firstElementChild.append(l);
+    }
+    $('status').after(box);
+    b.onclick = press(() => {
+      api.goto(mc.enter(chart.initial));
+      box.hidden = false;
+      // the whole sheet, because the flow is on all of it
+      if (!manual) moveTo([0, 0, W, H]);
+      start();
+    });
+    return b;
+  }
+
   // ---- run the sheet
   SHEET_W = W; SHEET_H = H;
-  let api = null, playAll = null;
+  let api = null;
   try {
     sheet.draw(7);
     api = sheet.init(ctx);
@@ -298,15 +508,12 @@
     play.textContent = '▶ Play all';
     // Each step waits for its moves to end, then holds a moment to be read:
     // a fixed beat cut long moves short and finished them with a jump.
-    play.onclick = () => {
-      clearTimeout(timer);
-      finishAll();
-      const story = api.story || [];
+    const playSteps = (n, show) => {
       delete document.body.dataset.played;
       const step = i => {
         // build/gif.mjs stops recording when the story has played to its end
-        if (i >= story.length) { document.body.dataset.played = '1'; return; }
-        run(() => api.goto(story[i], true));
+        if (i >= n) { document.body.dataset.played = '1'; return; }
+        run(() => show(i));
         const t0 = performance.now();
         const wait = () => {
           if (anims.size && performance.now() - t0 < 20000) { timer = setTimeout(wait, 80); return; }
@@ -316,7 +523,7 @@
       };
       step(0);
     };
-    playAll = play.onclick;
+    play.onclick = press(() => { const story = api.story || []; playSteps(story.length, i => api.goto(story[i], true)); });
     const reset = document.createElement('button');
     reset.className = 'reset';
     reset.textContent = '↺ Reset';
@@ -326,6 +533,8 @@
       location.reload();
     };
     $('actions').prepend(play, reset);
+    if (typeof LOG_LINES !== 'undefined') play.after(replayButton(playSteps));
+    if (sheet.sim) reset.before(simButton());
 
     const known = new Set([...svg.querySelectorAll('[data-state]')].map(el => el.dataset.state).concat(api.story || []));
     const want = hash.get('state');
@@ -356,57 +565,13 @@
     });
   }
 
-  // ---- audit: text off the sheet or on top of other text
-  // getBBox spans the font's whole line box; the inked letters fill about
-  // the middle 60% of it, so the box is trimmed before the overlap test.
-  function boxOf(el) {
-    const b = el.getBBox(), m = svg.getScreenCTM().inverse().multiply(el.getScreenCTM());
-    const y0 = b.y + b.height * 0.2, y1 = b.y + b.height * 0.8;
-    const pts = [[b.x, y0], [b.x + b.width, y0], [b.x, y1], [b.x + b.width, y1]]
-      .map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
-    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-  }
-  function auditLines() {
-    const lines = [], texts = [...$('art').querySelectorAll('text')]
-      .filter(t => t.textContent.trim() && t.getBBox().width > 0)
-      .map(t => ({ t, s: t.textContent.trim(), b: boxOf(t), on: !t.closest('[data-state]:not(.lit) .on') }));
-    for (const { s, b } of texts) {
-      if (b.x0 < -1 || b.y0 < -1 || b.x1 > W + 1 || b.y1 > H + 1) lines.push(`off sheet: "${s}" at ${Math.round(b.x0)},${Math.round(b.y0)}`);
-    }
-    const shown = texts.filter(x => x.on);
-    for (let i = 0; i < shown.length; i++) for (let j = i + 1; j < shown.length; j++) {
-      const a = shown[i].b, c = shown[j].b;
-      // a lit overlay repeats its own label in the same place
-      if (shown[i].s === shown[j].s && Math.abs(a.x0 - c.x0) < 4 && Math.abs(a.y0 - c.y0) < 4) continue;
-      const w = Math.min(a.x1, c.x1) - Math.max(a.x0, c.x0), h = Math.min(a.y1, c.y1) - Math.max(a.y0, c.y0);
-      const small = Math.min((a.x1 - a.x0) * (a.y1 - a.y0), (c.x1 - c.x0) * (c.y1 - c.y0));
-      if (w > 0 && h > 0 && w * h > 0.2 * small) lines.push(`overlap: "${shown[i].s}" and "${shown[j].s}"`);
-    }
-    return lines;
-  }
-  // audit=all opens every state the sheet marks or tells in its story, and
-  // audits each one; a line starts with the state it was found in.
-  async function audit(all) {
-    // the drop-in of the now marks would move a lit label off its own place
-    document.body.classList.add('audit');
-    setView([0, 0, W, H]);
-    let lines = auditLines();
-    if (all && api) {
-      const ids = [...new Set([...svg.querySelectorAll('[data-state]')].map(el => el.dataset.state).concat(api.story || []))];
-      lines = [];
-      for (const id of ids) { run(() => api.goto(id)); setView([0, 0, W, H]); lines.push(...auditLines().map(l => `${id}: ${l}`)); }
-      if (api.story && api.story[0]) run(() => api.goto(api.story[0]));
-    }
-    const pre = document.createElement('pre');
-    pre.id = 'audit';
-    pre.textContent = lines.join('\n');
-    document.body.append(pre);
-    // goto(id) alone never runs a sheet's moves; Play all runs every one.
-    if (all && playAll) {
-      playAll();
-      await new Promise(done => { const wait = () => (document.body.dataset.played ? done() : setTimeout(wait, 200)); wait(); });
-    }
+  // ---- audit: build/audit.mjs drives the sheet through this
+  if (api && hash.get('audit') === '1') {
+    window.audit = {
+      states: [...new Set([...svg.querySelectorAll('[data-state]')].map(el => el.dataset.state).concat(api.story || []))],
+      goto: id => run(() => api.goto(id)), finish: () => run(finishAll), busy: () => anims.size > 0,
+      now: () => shown, replayed: steps, chart: CHARTS[key], logic: sheet.logic,
+    };
   }
 
   // ---- export: a clean copy of the sheet for export.mjs. Marks of unlit
@@ -432,7 +597,6 @@
       fail(new Error('Fonts did not load'));
       return;
     }
-    if (hash.get('audit') === '1' || hash.get('audit') === 'all') await audit(hash.get('audit') === 'all');
     if (hash.get('export') === '1') exportSvg();
     if (!document.body.dataset.error) document.body.dataset.ready = '1';
   })();

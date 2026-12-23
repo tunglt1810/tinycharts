@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { dumpDom } from '../tinycharts/build/chrome.mjs';
+import { dumpDom } from './chrome.mjs';
 
 const OUT = path.resolve('.tmp/test');
 const page = (name, hash) => pathToFileURL(path.join(OUT, name + '.html')).href + hash;

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 const make = (...a) => spawnSync(process.execPath, ['tinycharts/build/make.mjs', ...a], { encoding: 'utf8' });
@@ -23,5 +24,11 @@ test('make fails when a state of the statechart has no mark on the sheet', () =>
 test('make fails when Play all throws, even after the throw leaves the press', () => {
   const r = make('tests/fixtures/stumble.js', '-o', '.tmp/test/stumble.html');
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /stumble: error: .*length/);
+  assert.match(r.stdout, /stumble: Play all: error: .*length/);
+});
+
+test('make gives the message of a check that throws', () => {
+  fs.writeFileSync('.tmp/test/broken.js', '');
+  fs.writeFileSync('.tmp/test/broken.check.mjs', 'const rules = [];\nSUM(rules);\n');
+  assert.match(make('.tmp/test/broken.js', '-o', '.tmp/test/broken.html').stdout, /^broken: check failed: ReferenceError: SUM is not defined$/m);
 });

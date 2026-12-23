@@ -25,7 +25,7 @@ export function newSheet(type, target, { force = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   for (const ext of EXTS) {
     let text = fs.readFileSync(path.join(EXAMPLES, `${slug}.${ext}`), 'utf8');
-    if (ext === 'check.mjs') text = text.replaceAll(`'${slug}.mmd'`, `'${name}.mmd'`).replaceAll(`'${slug}.json'`, `'${name}.json'`)
+    if (ext === 'check.mjs') text = text.replaceAll(`'${slug}.js'`, `'${name}.js'`).replaceAll(`'${slug}.mmd'`, `'${name}.mmd'`).replaceAll(`'${slug}.json'`, `'${name}.json'`)
       .replace(/'(\.[^']*check-lib\.mjs)'/, (_, p) => `'${path.relative(dir, path.resolve(EXAMPLES, p)).replaceAll(path.sep, '/').replace(/^(?!\.)/, './')}'`);
     fs.writeFileSync(to(ext), text);
   }

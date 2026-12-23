@@ -1,5 +1,5 @@
-// Headless Chrome helper: read a page's DOM after its scripts ran, or take a
-// screenshot. No npm packages: it spawns the Chrome that is already installed.
+// Headless Chrome for the tests: the HTML page is for browsers, so a real one
+// checks it, and checks that the native pictures look like it.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,9 +10,9 @@ const CANDIDATES = [
   '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
 ];
 
-export const HEADLESS = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio'];
+const HEADLESS = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio'];
 
-export function chromePath() {
+function chromePath() {
   const found = [process.env.CHROME, ...CANDIDATES].find(p => p && fs.existsSync(p));
   if (!found) throw new Error('Chrome not found. Set CHROME to its path.');
   return found;
@@ -46,19 +46,6 @@ function run(args, timeout) {
 
 export function dumpDom(url, { wait = 4000 } = {}) {
   return run(['--dump-dom', `--virtual-time-budget=${wait}`, url], wait + 30000);
-}
-
-const unescape = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
-
-export const textOf = (dom, tag, id) => { const m = dom.match(new RegExp(`<${tag} id="${id}"[^>]*>([\\s\\S]*?)</${tag}>`)); return m ? unescape(m[1]) : null; };
-export const attrOf = (dom, name) => { const m = dom.match(new RegExp(`<body[^>]*\\s${name}="([^"]*)"`)); return m ? unescape(m[1]) : null; };
-
-export async function readPage(url, wait) {
-  const dom = await dumpDom(url, { wait });
-  const err = textOf(dom, 'pre', 'error');
-  if (err) throw new Error(`error: ${err}`);
-  if (attrOf(dom, 'data-ready') !== '1') throw new Error('page not ready');
-  return dom;
 }
 
 export async function shot(url, file, [w, h] = [1400, 1400], { wait = 4000 } = {}) {

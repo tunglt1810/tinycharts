@@ -26,7 +26,7 @@ test('logos the sheet does not name stay out', () => {
 test('a technology with no logo builds with a note and prints its name', async () => {
   const stdout = run();
   assert.match(stdout, /note: redis: no logo, text fallback/);
-  const { dumpDom } = await import('../tinycharts/build/chrome.mjs');
+  const { dumpDom } = await import('./chrome.mjs');
   const dom = await dumpDom('file://' + OUT);
   assert.match(dom, /data-ready="1"/);
   assert.match(dom, />Redis<\/text>/);

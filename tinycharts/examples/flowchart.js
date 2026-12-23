@@ -16,8 +16,19 @@ const SPOTS = {
   flat: [250, 330], wheel_off: [1140, 420], tube_out: [250, 560], dunked: [1140, 650],
   patched: [250, 800], new_tube: [1140, 860], pumped: [250, 1040], riding: [1120, 1170],
 };
-let AT = 'flat';
-let V = { patches: 1, thorn: true, fixed: false, air: false, trail: [], took: null };
+const LOGIC = {
+  init: { patches: 1, thorn: true, fixed: false, air: false },
+  guard: { 'a patch in the kit': v => v.patches > 0, 'holds air': v => v.air },
+  effect: {
+    'feel the tyre': v => ({ ...v, thorn: false }),
+    'patch it': v => ({ ...v, patches: v.patches - 1, fixed: true }),
+    'new tube': v => ({ ...v, fixed: true }),
+    // the thorn still in the tyre makes a new hole at once
+    'wait a minute': v => ({ ...v, air: v.fixed && !v.thorn, fixed: v.fixed && !v.thorn }),
+  },
+};
+// trail: the way the token came; took: which way it went at the split
+let AT = 'flat', V = { ...LOGIC.init, trail: [], took: null };
 
 const tagW = id => Math.max(120, textW(NAMES[id], 17, 'cap') + 44);
 const tok = id => { const [x, y] = TAGS[id]; return [x + tagW(id) / 2 + 20, y + 20]; };
@@ -197,19 +208,16 @@ function way(from, to) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(5); ctx.state(AT); };
-  const go = (to, change = () => {}) => {
-    const pts = way(AT, to);
+  const redraw = () => { draw(5); ctx.state(AT, V); };
+  const SPLIT = ['patched', 'new_tube'], tookAt = (at, took) => (SPLIT.includes(at) ? at : at === 'wheel_off' ? null : took);
+  const go = to => {
+    const pts = way(AT, to.at);
     hops(ctx, $('token'), pts.map(p => at(...p)), { then: () => {
-      V.trail.push(...pts); change(); AT = to;
-      const split = to === 'patched' || to === 'new_tube';
-      if (split) V.took = to;
-      if (to === 'wheel_off') V.took = null;
+      V = { ...to.v, trail: [...V.trail, ...pts], took: tookAt(to.at, V.took) }; AT = to.at;
       redraw();
-      if (split) for (const f of document.querySelectorAll('#art .fog')) tween(ctx, 700, k => f.setAttribute('opacity', (0.68 * k).toFixed(3)));
+      if (SPLIT.includes(AT)) for (const f of document.querySelectorAll('#art .fog')) tween(ctx, 700, k => f.setAttribute('opacity', (0.68 * k).toFixed(3)));
     } });
   };
-  const NEXT = { flat: 'wheel_off', wheel_off: 'tube_out', tube_out: 'dunked', patched: 'refitted', new_tube: 'refitted', refitted: 'pumped' };
   const SAY = {
     wheel_off: 'Flip the bike onto its saddle and take the wheel off.',
     tube_out: 'Two levers under the tyre. The tube comes out.',
@@ -219,52 +227,47 @@ function init(ctx) {
   };
 
   ctx.button('next step', () => {
-    if (AT === 'dunked') return ctx.no('Patch the hole, or fit a new tube.');
-    if (AT === 'riding') return ctx.no('Home already. Play all starts again.');
-    if (AT === 'pumped') {
-      const holds = V.fixed && !V.thorn;
-      if (holds) { ctx.say('Still hard after a minute. Off you go.'); return go('riding', () => { V.air = true; }); }
-      ctx.say('Still flat! The thorn is still in the tyre. Start again.');
-      return go('wheel_off', () => { V.fixed = false; V.air = false; });
-    }
-    ctx.say(SAY[NEXT[AT]]);
-    go(NEXT[AT]);
+    const to = ctx.fire(AT === 'pumped' ? 'wait a minute' : 'next step', AT, V);
+    if (!to) return ctx.no(AT === 'dunked' ? 'Patch the hole, or fit a new tube.' : 'Home already. Play all starts again.');
+    ctx.say(AT !== 'pumped' ? SAY[to.at] : to.at === 'riding' ? 'Still hard after a minute. Off you go.' : 'Still flat! The thorn is still in the tyre. Start again.');
+    go(to);
   });
   ctx.button('feel the tyre', () => {
-    if (AT !== 'tube_out') return ctx.no('Feel inside the tyre while the tube is out.');
+    const to = ctx.fire('feel the tyre', AT, V);
+    if (!to) return ctx.no('Feel inside the tyre while the tube is out.');
     if (!V.thorn) return ctx.say('Nothing sharp left in there.');
-    V.thorn = false; redraw(); ctx.say('A thorn! Out it comes.');
+    V = to.v; redraw(); ctx.say('A thorn! Out it comes.');
   });
   ctx.button('patch it', () => {
-    if (AT !== 'dunked') return ctx.no('Find the hole first: the tube goes in the water.');
-    if (V.patches < 1) return ctx.no('The kit has no patch left. Fit a new tube.');
+    const to = ctx.fire('patch it', AT, V);
+    if (!to) return ctx.no(AT === 'dunked' ? 'The kit has no patch left. Fit a new tube.' : 'Find the hole first: the tube goes in the water.');
     ctx.say('Rough it up, glue, wait, press the patch on.');
-    go('patched', () => { V.patches--; V.fixed = true; });
+    go(to);
   });
   ctx.button('new tube', () => {
-    if (AT !== 'dunked') return ctx.no('Take the old tube out and check it first.');
+    const to = ctx.fire('new tube', AT, V);
+    if (!to) return ctx.no('Take the old tube out and check it first.');
     ctx.say('A new tube from the shop round the corner.');
-    go('new_tube', () => { V.fixed = true; });
+    go(to);
   });
   ctx.hint('Press Play all, or next step.');
   redraw();
 
-  const STORY = ['flat', 'wheel_off', 'tube_out', 'dunked', 'patched', 'refitted', 'pumped', 'wheel_off', 'tube_out', 'dunked', 'new_tube', 'refitted', 'pumped', 'riding'];
-  let round = 0;
+  const n = 'next step', STORY = ctx.run([n, n, n, 'patch it', n, n, 'wait a minute', n, 'feel the tyre', n, 'new tube', n, n, 'wait a minute']);
+  // the second time, the thorn is out as soon as the tube is
+  STORY.splice(8, 1);
+  let si = -1;
   return {
     goto(id, play) {
-      // a state on its own link gets the data it has in the story
-      if (id === 'flat') round = 0;
-      if (id === 'wheel_off' && AT === 'pumped') round = 1;
-      if (['new_tube', 'riding'].includes(id)) round = 1;
-      V = { ...V, patches: round || id === 'patched' ? 0 : 1, thorn: !(round && id !== 'wheel_off') && id !== 'riding',
-        fixed: ['patched', 'new_tube', 'refitted', 'pumped', 'riding'].includes(id), air: id === 'riding' };
-      if (id === 'flat') V.trail = [];
-      V.took = id === 'patched' || (!round && ['refitted', 'pumped'].includes(id)) ? 'patched' : ['new_tube', 'riding'].includes(id) || (round && ['refitted', 'pumped'].includes(id)) ? 'new_tube' : null;
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
+      si = j;
+      if (id === 'flat') V = { ...V, trail: [] };
       ctx.say(NAMES[id] + '.');
-      if (play && id !== AT) go(id);
-      else { AT = id; redraw(); }
+      if (play && id !== AT) return go(STORY[j]);
+      AT = id; V = { ...STORY[j].v, trail: V.trail, took: STORY.slice(0, j + 1).reduce((took, s) => tookAt(s.at, took), null) };
+      redraw();
     },
-    story: STORY,
+    story: STORY.map(s => s.at),
   };
 }

@@ -17,8 +17,20 @@ const SAY = {
   night: 'Eleven. The bar, the lamps, and the boat going out.',
 };
 const TX0 = 330, TX1 = 1090, TY = 1240, SEED = 5;
-let AT = 'dawn', H = 6, PREVIEW = false;
-let V = { red: false, swim: false, beds: false };
+// after a rip the red flag stays up for the rest of the day
+const LOGIC = {
+  init: { red: false, swim: false, beds: false },
+  guard: { 'green flag': v => !v.red, 'beds out': v => v.beds, 'beds stacked': v => !v.beds },
+  effect: {
+    'lifeguard on': v => ({ ...v, beds: true }),
+    swim: v => ({ ...v, swim: true }),
+    'rip current': v => ({ ...v, red: true, swim: false }),
+    'stack sunbeds': v => ({ ...v, beds: false }),
+    'lifeguard off': v => ({ ...v, swim: false }),
+    sunrise: v => ({ ...v, red: false, swim: false }),
+  },
+};
+let AT = 'dawn', V = LOGIC.init, H = 6, PREVIEW = false;
 
 const hx = h => TX0 + (Math.max(5, Math.min(24, h)) - 5) / 19 * (TX1 - TX0);
 const clock = h => { h = ((h % 24) + 24) % 24; return `${Math.floor(h)}:${String(Math.round(h % 1 * 60)).padStart(2, '0')}`; };
@@ -50,7 +62,7 @@ const CROWD = [
   [-228, -116, 0, [10, 19], { shirt: '#fffdf6', pants: PAL.navy, hair: 'bun', arm: 'hold', look: -1 }],
   [-215, -96, 0, [11, 18.5], { shirt: PAL.butter, pants: PAL.bark, hair: 'bob' }],
   [-200, -86, 0, [11, 18.5], { shirt: PAL.mint, pants: PAL.slate, hair: 'short', kid: true }],
-  [-184, -78, 0, [11.5, 17], { shirt: PAL.rose, pants: PAL.navy, hair: 'long' }],
+  [-172, -62, 0, [11.5, 17], { shirt: PAL.rose, pants: PAL.navy, hair: 'long' }],
   [-290, -106, 0, [7, 22], { shirt: PAL.blue, pants: PAL.slate, hair: 'short', look: 1 }],
   [110, -104, 0, [8, 23], { shirt: PAL.rose, pants: PAL.bark, hair: 'bun', look: -1 }],
   [200, -5, 0, [10, 17], { shirt: PAL.mustard, pants: PAL.navy, hair: 'short', kid: true, arm: 'out' }],
@@ -266,22 +278,10 @@ function draw(seed) {
 }
 
 // the next stop from a state, as the statechart has it; pure, so a drag can walk several
-function plan(at, v) {
-  switch (at) {
-    case 'dawn': return { to: 'morning', v: { ...v, beds: true } };
-    case 'morning': return { to: 'noon', v };
-    case 'noon': return { to: 'afternoon', v };
-    case 'rip': return { to: 'afternoon', v, say: 'The rip eases. The red flag stays up for the rest of the day.' };
-    case 'afternoon': return { to: 'sunset', v: { ...v, swim: false } };
-    case 'sunset': return v.beds ? { no: 'The sunbeds are still out, and the tide reaches them at dusk. Stack them first.' } : { to: 'dusk', v };
-    case 'dusk': return { to: 'night', v };
-    default: return { to: 'dawn', v: { ...v, red: false, swim: false } };
-  }
-}
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(SEED); ctx.state(AT); };
+  const redraw = () => { draw(SEED); ctx.state(AT, V); };
   // a frame of the lapse only relights the stop: ctx.state also rewrites the URL, too often for a browser at 60 a second
   const light = () => document.querySelectorAll('#art [data-state]').forEach(el => el.classList.toggle('lit', el.dataset.state === AT));
   // the time-lapse itself: the whole sheet redrawn hour by hour, from h0 to h1
@@ -304,44 +304,50 @@ function init(ctx) {
       }
     }, () => { PREVIEW = false; then(); });
   };
-  const land = (to, v) => () => { AT = to; V = v; H = HOUR[to]; redraw(); };
+  const land = to => () => { ({ at: AT, v: V } = to); H = HOUR[AT]; redraw(); };
   const upTo = (h0, to) => (HOUR[to] < h0 - 0.01 && to === 'dawn' ? HOUR[to] + 24 : HOUR[to]);
+  const NEXT = { dawn: 'lifeguard on', rip: 'the rip eases', afternoon: 'lifeguard off', sunset: 'high tide', night: 'sunrise' };
+  const next = (at, v) => ctx.fire(NEXT[at] || 'next step', at, v);
+  const OUT = 'The sunbeds are still out, and the tide reaches them at dusk. Stack them first.';
   // walk the statechart toward a stop, one next step at a time, until a guard says no
   const stepTo = (target, from = H) => {
-    let here = AT, v = { ...V }, no = null, say = null;
-    while (here !== target) { const p = plan(here, v); if (p.no) { no = p.no; break; } here = p.to; v = p.v; say = p.say || SAY[here]; }
-    if (no) ctx.no(here === AT ? no : `${no} The day stops at ${NAMES[here]}.`); else ctx.say(say);
-    lapse(from, upTo(from, here), land(here, v));
+    let here = { at: AT, v: V }, say = null, to;
+    while (here.at !== target && (to = next(here.at, here.v))) {
+      say = here.at === 'rip' ? 'The rip eases. The red flag stays up for the rest of the day.' : SAY[to.at];
+      here = to;
+    }
+    if (here.at === target) ctx.say(say); else ctx.no(here.at === AT ? OUT : `${OUT} The day stops at ${NAMES[here.at]}.`);
+    lapse(from, upTo(from, here.at), land(here));
   };
-  const canon = id => ({
-    red: ORD[id] >= ORD.rip,
-    beds: ['morning', 'noon', 'rip', 'afternoon'].includes(id),
-    swim: id === 'noon',
-  });
+
+  // noon is shown with people in the sea
+  const STORY = ctx.run(['lifeguard on', 'next step', 'swim', 'rip current', 'the rip eases', 'lifeguard off', 'stack sunbeds', 'high tide', 'next step'])
+    .filter(s => (s.at !== 'noon' || s.v.swim) && (s.at !== 'sunset' || !s.v.beds));
+  const stop = id => STORY.find(s => s.at === id);
 
   ctx.button('next step', () => {
-    const p = plan(AT, V);
-    if (p.no) return ctx.no(p.no);
-    stepTo(p.to);
+    const to = next(AT, V);
+    if (!to) return ctx.no(OUT);
+    stepTo(to.at);
   });
   ctx.button('rip current', () => {
-    if (AT === 'rip') return ctx.no('The red flag is up already.');
-    if (AT !== 'noon') return ctx.no('In this story the rip comes at half past one, after noon.');
+    const to = ctx.fire('rip current', AT, V);
+    if (!to) return ctx.no(AT === 'rip' ? 'The red flag is up already.' : 'In this story the rip comes at half past one, after noon.');
     ctx.say(SAY.rip);
-    lapse(H, HOUR.rip, land('rip', { ...V, red: true, swim: false }));
+    lapse(H, HOUR.rip, land(to));
   });
   ctx.button('swim', () => {
-    if (!['morning', 'noon', 'afternoon'].includes(AT)) return ctx.no(AT === 'rip' ? 'Red flag. Everyone out, nobody in.' : 'No lifeguard on duty. Nobody swims now.');
-    if (V.red) return ctx.no('Red flag. Nobody goes back in today.');
+    const to = ctx.fire('swim', AT, V);
+    if (!to) return ctx.no(AT === 'rip' ? 'Red flag. Everyone out, nobody in.' : AT === 'afternoon' ? 'Red flag. Nobody goes back in today.' : 'No lifeguard on duty. Nobody swims now.');
     if (V.swim) return ctx.no('They are in the water already.');
-    V.swim = true; redraw();
+    V = to.v; redraw();
     document.querySelectorAll('#art .swim').forEach(el => ctx.hop(el));
     ctx.say('In they go, between the flags.');
   });
   ctx.button('stack sunbeds', () => {
-    if (!V.beds) return ctx.no(ORD[AT] < 1 ? 'The sunbeds are not out yet.' : 'They are stacked already.');
-    if (!['afternoon', 'sunset'].includes(AT)) return ctx.no('People are on them. The sunbeds stay out until the afternoon.');
-    V.beds = false; redraw();
+    const to = ctx.fire('stack sunbeds', AT, V);
+    if (!to) return ctx.no(V.beds ? 'People are on them. The sunbeds stay out until the afternoon.' : ORD[AT] < 1 ? 'The sunbeds are not out yet.' : 'They are stacked already.');
+    V = to.v; redraw();
     ctx.say('Twelve sunbeds up on the promenade, above the tide.');
   });
 
@@ -358,12 +364,11 @@ function init(ctx) {
   const commit = h => {
     PREVIEW = false;
     const target = STOPS.reduce((b, s) => (Math.abs(s[1] - h) < Math.abs(b[1] - h) ? s : b))[0];
-    if (target === AT) { ctx.no(`It is ${clock(HOUR[AT])} already. Drag further along.`); return lapse(h, HOUR[AT], land(AT, V)); }
+    if (target === AT) { ctx.no(`It is ${clock(HOUR[AT])} already. Drag further along.`); return lapse(h, HOUR[AT], land({ at: AT, v: V })); }
     if (ORD[target] > ORD[AT]) return stepTo(target, h);
     // back in time is not a step of the day: it opens that stop afresh, as #state= does
-    const v = canon(target);
     ctx.say(`Back to ${clock(HOUR[target])}. ${SAY[target]}`);
-    lapse(h, HOUR[target], land(target, v));
+    lapse(h, HOUR[target], land(stop(target)));
   };
   art.addEventListener('pointerdown', e => {
     if (!e.target.closest || !e.target.closest('#slider')) return;
@@ -384,13 +389,11 @@ function init(ctx) {
   ctx.hint('Press Play all, or drag the hour along the slider. Leave the sunbeds out and see.');
   redraw();
 
-  const STORY = ['dawn', 'morning', 'noon', 'rip', 'afternoon', 'sunset', 'dusk', 'night'];
   return {
     goto(id, play) {
-      const v = canon(id);
       ctx.say(SAY[id]);
-      if (play && id !== AT) lapse(H, upTo(H, id), land(id, v));
-      else land(id, v)();
+      if (play && id !== AT) lapse(H, upTo(H, id), land(stop(id)));
+      else land(stop(id))();
     },
     tick(t) {
       const w = $('waves'), g = $('gull'), d = $('dinghy');
@@ -398,6 +401,6 @@ function init(ctx) {
       if (g) g.setAttribute('transform', `translate(${n1(((t * 40) % 900) - 300)} ${n1(Math.sin(t * 2) * 8 + ((t * 40) % 900) * 0.2)})`);
       if (d) d.setAttribute('transform', `translate(${n1(Math.sin(t * 0.15) * 120)} ${n1(Math.sin(t * 0.15) * 60)})`);
     },
-    story: STORY,
+    story: STORY.map(s => s.at),
   };
 }

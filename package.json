@@ -6,6 +6,8 @@
     "test": "bun test tests/"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "linkedom": "^0.18.15",
     "pele": "^1.13.0"
   }
 }

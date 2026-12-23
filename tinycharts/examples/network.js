@@ -10,14 +10,26 @@ const LOOK = [
   { shirt: PAL.sky, hair: 'long' }, { shirt: PAL.rose, hair: 'bun' }, { shirt: '#f3f1ea', hair: 'cap' }, { shirt: PAL.mustard, hair: 'short' }, { shirt: PAL.slate, hair: 'bob' },
 ];
 const NAMES = { start: 'only the head knows', calling: 'the calls go round', settled: 'no one new to call' };
-let AT = 'start', K = 1, AWAY = false, ROUND = 0, FRESH = 0, WHEN = [0];
+// k: who knows, one bit each; fresh: how many heard in the last round
+const LOGIC = {
+  init: { k: 1, away: false, fresh: 0 },
+  guard: { 'no one new heard': v => v.fresh === 0 },
+  effect: {
+    'ring round': v => { const add = nextRound(v.k, v.away); return { ...v, k: v.k | add, fresh: count(add) }; },
+    'caretaker in or out': v => ({ ...v, away: !v.away }),
+    'start again': () => LOGIC.init,
+  },
+};
+// round: rounds rung; when: the round in which each one heard; told: who heard in the last one
+const START = { ...LOGIC.init, round: 0, when: [0], told: 0 };
+let AT = 'start', V = START;
 
 function nextRound(k, away) {
   let add = 0;
   for (const [a, b] of CALLS) if (k & (1 << a) && !(k & (1 << b)) && !(away && b === CARETAKER)) add |= 1 << b;
   return add;
 }
-const knows = i => !!(K & (1 << i));
+const knows = i => !!(V.k & (1 << i));
 const count = m => m.toString(2).replace(/0/g, '').length;
 
 function village() {
@@ -43,7 +55,7 @@ function village() {
 }
 
 function face(i, lit) {
-  const [cx, cy] = AT_[i], on = knows(i), away = AWAY && i === CARETAKER;
+  const [cx, cy] = AT_[i], on = knows(i), away = V.away && i === CARETAKER;
   out.push(`<circle cx="${cx}" cy="${cy + 3}" r="${R + 2}" fill="${SHADOW}"/>`);
   out.push(`<circle cx="${cx}" cy="${cy}" r="${R}" fill="${on ? '#f1d892' : '#d9e0e6'}"/>`);
   clipped(oval(cx, cy, R - 1, R - 1, 40), () => person(cx, cy + 96, { ...LOOK[i], kid: false, size: 1.45 }));
@@ -54,7 +66,7 @@ function face(i, lit) {
   _text(cx, cy + R + 24, t, { size: 15, anchor: 'middle' });
   if (on) {
     out.push(`<circle cx="${cx + R - 4}" cy="${cy - R + 4}" r="11" fill="#fffdf6" stroke="${INK}" stroke-width="1"/>`);
-    _text(cx + R - 4, cy - R + 9, String(WHEN[i]), { size: 13, anchor: 'middle' });
+    _text(cx + R - 4, cy - R + 9, String(V.when[i]), { size: 13, anchor: 'middle' });
   }
 }
 
@@ -72,14 +84,14 @@ function draw(seed) {
   begin(seed);
   OX = 700; OY = 0;
   village();
-  const told = i => FRESH & (1 << i);
-  for (const [a, b] of CALLS) link(a, b, told(b) && knows(a) && WHEN[a] === ROUND - 1);
+  const told = i => V.told & (1 << i);
+  for (const [a, b] of CALLS) link(a, b, told(b) && knows(a) && V.when[a] === V.round - 1);
   out.push(`<circle cx="330" cy="310" r="6" fill="${INK}"/>`);
   flowArrow([[328, 318], [AT_[0][0] + 8, AT_[0][1] - R - 6]], { w: 1.3, col: INK });
   _text(344, 306, 'the school shuts: the head rings first', { size: 14, col: LEAD });
   for (let i = 0; i < PEOPLE.length; i++) group(`id="p${i}"`, () => face(i, !!told(i)));
   _text(AT_[12][0], AT_[12][1] + R + 50, 'not on the list yet', { size: 13, col: LEAD, anchor: 'middle' });
-  if (AWAY) { const [cx, cy] = AT_[CARETAKER]; _text(cx, cy - R - 10, 'out: no answer', { size: 14, col: RED, anchor: 'middle' }); }
+  if (V.away) { const [cx, cy] = AT_[CARETAKER]; _text(cx, cy - R - 10, 'out: no answer', { size: 14, col: RED, anchor: 'middle' }); }
 
   // the state pills
   const py = 1232;
@@ -92,7 +104,7 @@ function draw(seed) {
   // the round counter
   _text(960, py + 5, 'round', { size: 14, col: LEAD });
   for (let r = 0; r <= 4; r++) {
-    const x = 1030 + r * 46, on = r === ROUND;
+    const x = 1030 + r * 46, on = r === V.round;
     out.push(`<circle cx="${x}" cy="${py}" r="15" fill="${on ? RED : '#fffdf6'}" stroke="${on ? RED : INK}" stroke-width="1"/>`);
     _text(x, py + 5, String(r), { size: 14, col: on ? PAPER : INK, anchor: 'middle' });
   }
@@ -104,27 +116,23 @@ function draw(seed) {
 
   title('a network', 'Snow day');
   subtitle('the school shuts; who rings whom, round by round');
-  status(`${count(K)} of ${PEOPLE.length} know`, `round ${ROUND} · ${NAMES[AT]}`);
+  status(`${count(V.k)} of ${PEOPLE.length} know`, `round ${V.round} · ${NAMES[AT]}`);
   footnote('Illustrative: a made-up phone chain. Each round, everyone who knows rings the people on their list.');
   finish();
 }
 
 function init(ctx) {
-  const redraw = () => { draw(23); ctx.state(AT); };
-  const reset = () => { K = 1; AWAY = false; ROUND = 0; FRESH = 0; WHEN = [0]; AT = 'start'; };
+  const redraw = () => { draw(23); ctx.state(AT, V); };
+  const reset = () => { V = START; AT = 'start'; };
   const ring = () => {
-    const add = nextRound(K, AWAY);
-    FRESH = add;
-    if (!add) { AT = 'settled'; return 0; }
-    ROUND++; K |= add;
-    for (let i = 0; i < PEOPLE.length; i++) if (add & (1 << i)) WHEN[i] = ROUND;
-    AT = 'calling';
-    return add;
+    const to = ctx.fire('ring round', AT, V), told = to.v.k & ~V.k, round = V.round + (told ? 1 : 0);
+    AT = to.at; V = { ...to.v, round, told, when: PEOPLE.map((_, i) => (told & (1 << i) ? round : V.when[i])) };
+    return told;
   };
   // each call of the round runs down its line as a red fill with a phone on
   // its tip; the one rung lights up when the phone gets there
   const calls = then => {
-    const add = nextRound(K, AWAY), art = document.getElementById('art');
+    const add = nextRound(V.k, V.away), art = document.getElementById('art');
     const lines = CALLS.filter(([a, b]) => knows(a) && add & (1 << b)).map(([a, b]) => {
       const [p, q] = edgeEnds(a, b), ns = 'http://www.w3.org/2000/svg';
       const ln = document.createElementNS(ns, 'path'), ph = document.createElementNS(ns, 'g');
@@ -145,42 +153,43 @@ function init(ctx) {
   };
   const rung = add => {
     redraw();
-    if (!add) return ctx.say(`No one new heard. ${count(K)} of ${PEOPLE.length} know.`);
-    ctx.say(`Round ${ROUND}: ${PEOPLE.filter((_, i) => add & (1 << i)).join(', ')}.`);
+    if (!add) return ctx.say(`No one new heard. ${count(V.k)} of ${PEOPLE.length} know.`);
+    ctx.say(`Round ${V.round}: ${PEOPLE.filter((_, i) => add & (1 << i)).join(', ')}.`);
     for (let i = 0; i < PEOPLE.length; i++) if (add & (1 << i)) ctx.hop(document.getElementById('p' + i));
   };
   ctx.button('ring round', () => {
-    if (AT === 'settled') return ctx.no('No one new to call. Start again.');
+    if (!ctx.fire('ring round', AT, V)) return ctx.no('No one new to call. Start again.');
     calls(() => rung(ring()));
   });
   ctx.button('caretaker in or out', () => {
-    if (AT === 'settled') return ctx.no('The chain has stopped. Start again first.');
-    AWAY = !AWAY;
-    ctx.say(AWAY ? 'The caretaker is out. Their phone rings with no answer.' : 'The caretaker is back home.');
+    const to = ctx.fire('caretaker in or out', AT, V);
+    if (!to) return ctx.no('The chain has stopped. Start again first.');
+    V = { ...V, ...to.v };
+    ctx.say(V.away ? 'The caretaker is out. Their phone rings with no answer.' : 'The caretaker is back home.');
     redraw();
   });
   ctx.button('start again', () => {
-    if (AT !== 'settled') return ctx.no('Let the chain finish first.');
+    if (!ctx.fire('start again', AT, V)) return ctx.no('Let the chain finish first.');
     reset(); ctx.say('Only the head knows.'); redraw();
   });
   ctx.hint('Press Play all, or ring round. Send the caretaker out and see who hears late.');
   redraw();
 
-  // [state, rounds rung]; the last ring finds no one new
-  const STORY = [['start', 0], ['calling', 1], ['calling', 2], ['calling', 3], ['settled', 4]];
+  // the last ring finds no one new
+  const STORY = ctx.run(Array(4).fill('ring round'));
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
       reset();
-      const n = STORY[j][1], anim = play && n > 0;
-      for (let r = 0; r < n - (anim ? 1 : 0); r++) ring();
-      if (anim) { redraw(); return calls(() => { ring(); ctx.say(`${NAMES[AT]}: ${count(K)} of ${PEOPLE.length} know.`); rung(FRESH); }); }
-      ctx.say(`${NAMES[AT]}: ${count(K)} of ${PEOPLE.length} know.`);
+      const anim = play && j > 0;
+      for (let r = 0; r < j - (anim ? 1 : 0); r++) ring();
+      if (anim) { redraw(); return calls(() => { ring(); ctx.say(`${NAMES[AT]}: ${count(V.k)} of ${PEOPLE.length} know.`); rung(V.told); }); }
+      ctx.say(`${NAMES[AT]}: ${count(V.k)} of ${PEOPLE.length} know.`);
       redraw();
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

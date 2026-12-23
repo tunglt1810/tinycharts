@@ -25,7 +25,24 @@ const STATUS = {
 const NEXT = { building: 'floor 2', stacks: 'shelf C', row: 'the book' };
 const LOUPE = [215, 1045, 130];
 const BOOKCOL = [PAL.navy, PAL.brick, PAL.sage, PAL.mustard, PAL.rose, PAL.lilac, PAL.sky, PAL.tan, PAL.leaf, '#8a6a8f', '#6f8f9a'];
-let AT = 'building', LENT = false, BOOKS = null;
+const LOGIC = {
+  init: { depth: 0, loans: 0 },
+  // zoom out on a composite state is inherited by every state inside it,
+  // so only the depth guard keeps it from skipping levels
+  guard: {
+    'looking at the shelf': v => v.depth === 2,
+    'looking at the floor': v => v.depth === 1,
+    'on the shelf': v => v.loans === 0,
+    'lent out': v => v.loans > 0,
+  },
+  effect: {
+    'zoom in': v => ({ ...v, depth: v.depth + 1 }),
+    'zoom out': v => ({ ...v, depth: v.depth - 1 }),
+    'borrow it': v => ({ ...v, loans: v.loans + 1 }),
+    'bring it back': v => ({ ...v, loans: v.loans - 1 }),
+  },
+};
+let AT = 'building', V = LOGIC.init, BOOKS = null;
 
 const depthOf = id => IDS.indexOf(id);
 const cap = t => t[0].toUpperCase() + t.slice(1);
@@ -61,11 +78,11 @@ function unit(i) {
     for (const [bx, bw, bh, col] of BOOKS[i][l]) poly(face(x + bx, x + bx + bw, yf, z + lz, z + lz + bh), col, 0.45);
     rule([[P(x + 1, yf, z + lz), P(x + UW - 1, yf, z + lz)]], INK, 1);
   });
-  if (i === C_UNIT && LENT) poly(face(BK.x, BK.x + BK.w, BK.y, BK.z, BK.z + BK.h), '#4a3a2c', 0.4);
+  if (i === C_UNIT && V.loans) poly(face(BK.x, BK.x + BK.w, BK.y, BK.z, BK.z + BK.h), '#4a3a2c', 0.4);
 }
 
 function theBook(lp) {
-  const bookAt = LENT ? null : BK;
+  const bookAt = V.loans ? null : BK;
   if (!bookAt) return;
   const f = face(bookAt.x, bookAt.x + bookAt.w, bookAt.y, bookAt.z, bookAt.z + bookAt.h);
   group(lp ? '' : 'id="book" class="box" data-lvl="3"', () => {
@@ -96,7 +113,7 @@ function stacks(lp) {
   items.push([400 + 120, () => box(400, 120, z, 60, 90, 26, { left: PAL.bark, top: PAL.wood, marks: false, ink: 1.4 })]);
   items.push([395 + 175, () => who(392, 175, { shirt: PAL.sage, pants: PAL.slate, hair: 'bob', arm: 'hold', look: 1, sit: 1 }, z)]);
   items.push([440 + 200, () => { cyl(440, 140, z + 26, 6, 18, PAL.mustard, { cap: '#fff4c8' }); box(470, 150, z, 8, 30, 40, { left: PAL.bark, marks: false, ink: 1 }); }]);
-  items.push([128 + 282, () => group(lp ? '' : 'id="reader"', () => { who(128, 282, { shirt: PAL.brick, pants: PAL.navy, hair: 'cap', arm: LENT ? 'hold' : 'out', look: 1 }, z); if (LENT) lentBook(); })]);
+  items.push([128 + 282, () => group(lp ? '' : 'id="reader"', () => { who(128, 282, { shirt: PAL.brick, pants: PAL.navy, hair: 'cap', arm: V.loans ? 'hold' : 'out', look: 1 }, z); if (V.loans) lentBook(); })]);
   items.sort((a, b) => a[0] - b[0]).forEach(([, f]) => f());
   // the low front walls
   box(0, D - 8, z, W, 8, 22, { left: WALL, top: '#efe2cc', marks: false });
@@ -220,7 +237,7 @@ function draw(seed) {
   label(72, 286, 'THE CLOCK TOWER', 'stairs to both floors', [-35, 110, 230]);
   label(72, 396, 'FLOOR 2 · THE STACKS', 'nine shelves, A to I', [8, 200, F2 + 80]);
   label(72, 506, 'SHELF C · HISTORY', 'about 40 books a board', [UNITS[C_UNIT][0] + UW, UNITS[C_UNIT][1], F2 + UH]);
-  label(72, 616, 'SHIPS OF THE NORTH', LENT ? 'lent, due in 3 weeks' : 'the middle board', [BK.x, BK.y, BK.z + BK.h - 4]);
+  label(72, 616, 'SHIPS OF THE NORTH', V.loans ? 'lent, due in 3 weeks' : 'the middle board', [BK.x, BK.y, BK.z + BK.h - 4]);
   label(72, 694, 'THE STREET', 'books by van', [60, 383, 22]);
   label(1328, 300, 'READING ROOM', 'a table by the window', [460, 170, F2 + 26], 'end');
   label(1328, 420, 'THE LIBRARY', 'two floors on Elm Street', [W, 60, 92], 'end');
@@ -230,7 +247,7 @@ function draw(seed) {
   title('a zoom', 'Finding a book');
   subtitle('boxes inside boxes, one level at a time');
   const [big, small] = STATUS[AT];
-  status(big, AT === 'book' && LENT ? 'lent out, from shelf C' : small);
+  status(big, AT === 'book' && V.loans ? 'lent out, from shelf C' : small);
   footnote('Illustrative: a made-up library, shelf and book. Shelves and books are drawn larger than life, so each level can be seen.');
   finish();
 }
@@ -247,7 +264,7 @@ function init(ctx) {
     const a = AIM[AT], [sx, sy] = a.length === 2 ? a : P(...a);
     ctx.focus(sx, sy, ZOOM[AT]);
   };
-  const redraw = () => { draw(5); ctx.state(AT); };
+  const redraw = () => { draw(5); ctx.state(AT, V); };
   // the box the camera goes into lifts out of its place and settles, so the
   // eye finds it while the camera moves
   const LIFT = [0, 10, 22, 30], GROW = [0, 0.02, 0.06, 0.12];
@@ -257,29 +274,28 @@ function init(ctx) {
     el.style.transformBox = 'fill-box'; el.style.transformOrigin = '50% 100%';
     tween(ctx, 1100, u => { const k = Math.sin(Math.PI * u); el.style.transform = `translate(0px,${n1(-LIFT[i] * k)}px) scale(${(1 + GROW[i] * k).toFixed(3)})`; }, () => { el.style.transform = ''; });
   };
-  const go = (id, say) => { AT = id; ctx.say(say || SAY[id]); redraw(); look(); lift(); };
+  const go = (to, say) => { ({ at: AT, v: V } = to); ctx.say(say || SAY[AT]); redraw(); look(); lift(); };
 
   const zoomIn = () => {
-    const i = depthOf(AT);
-    if (AT === 'book') return ctx.no('This is the smallest box: one book.');
-    go(IDS[i + 1]);
+    const to = ctx.fire('zoom in', AT, V);
+    if (!to) return ctx.no('This is the smallest box: one book.');
+    go(to);
   };
   const zoomOut = () => {
-    const i = depthOf(AT);
-    if (AT === 'building') return ctx.no('This is the whole library. Nothing is round it.');
-    go(IDS[i - 1], `Back out to ${STATUS[IDS[i - 1]][0]}.`);
+    const to = ctx.fire('zoom out', AT, V);
+    if (!to) return ctx.no('This is the whole library. Nothing is round it.');
+    go(to, `Back out to ${STATUS[to.at][0]}.`);
   };
   const borrow = () => {
-    if (AT !== 'book') return ctx.no('Zoom in to the book first.');
-    if (LENT) return ctx.no('The book is out already. Wait until it comes back.');
-    const el = $('book');
-    glide(ctx, el, BOOK_C, HAND, { arc: 14, then: () => { LENT = true; redraw(); } });
+    const to = ctx.fire('borrow it', AT, V);
+    if (!to) return ctx.no(AT === 'book' ? 'The book is out already. Wait until it comes back.' : 'Zoom in to the book first.');
+    glide(ctx, $('book'), BOOK_C, HAND, { arc: 14, then: () => { V = to.v; redraw(); } });
     ctx.say('Borrowed: three weeks. The slot on shelf C is empty.');
   };
   const giveBack = () => {
-    if (AT !== 'book') return ctx.no('Zoom in to the book first.');
-    if (!LENT) return ctx.no('The book is on the shelf. Nothing to bring back.');
-    LENT = false; redraw();
+    const to = ctx.fire('bring it back', AT, V);
+    if (!to) return ctx.no(AT === 'book' ? 'The book is on the shelf. Nothing to bring back.' : 'Zoom in to the book first.');
+    V = to.v; redraw();
     arrive(ctx, $('book'), HAND, BOOK_C);
     ctx.say('Back on the middle board of shelf C.');
   };
@@ -291,7 +307,7 @@ function init(ctx) {
   redraw();
 
   return {
-    goto(id, play) { AT = id; ctx.say(SAY[id]); redraw(); look(); if (play) lift(); },
+    goto(id, play) { AT = id; V = { ...V, depth: depthOf(id) }; ctx.say(SAY[id]); redraw(); look(); if (play) lift(); },
     tick(t) {
       const lib = $('librarian'); if (lib) stroll(lib, [[0, 0], [280, 0]], t, 22);
       const wk = $('walker'); if (wk) stroll(wk, [[60, 322], [470, 322]], t, 30, 5);
@@ -302,7 +318,7 @@ function init(ctx) {
       const lvl = +g.dataset.lvl, i = depthOf(AT);
       if (lvl === i + 1) return zoomIn();
       if (lvl > i + 1) return ctx.no(`One level at a time. Zoom into ${NEXT[AT]} first.`);
-      if (lvl === 3) return ctx.say(LENT ? 'Lent out.' : 'Ships of the North. Press borrow it.');
+      if (lvl === 3) return ctx.say(V.loans ? 'Lent out.' : 'Ships of the North. Press borrow it.');
     },
     story: IDS,
   };

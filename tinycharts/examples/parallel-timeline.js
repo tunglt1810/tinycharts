@@ -12,10 +12,22 @@ const KIDS = [
   ['Mia', -70, { shirt: PAL.rose, hair: 'bun' }], ['Leo', 10, { shirt: PAL.sky, hair: 'short' }], ['Sam', 90, { shirt: PAL.mustard, hair: 'cap' }],
 ];
 const NAMES = { alarm: 'the alarm', mia_wash: 'Mia in the bathroom', leo_wash: 'Leo in the bathroom', sam_wash: 'Sam in the bathroom', breakfast: 'breakfast', shoes: 'shoes and coats', out: 'out of the door' };
-const STORY = ['alarm', 'mia_wash', 'leo_wash', 'sam_wash', 'breakfast', 'shoes', 'out'];
+const IDS = ['alarm', 'mia_wash', 'leo_wash', 'sam_wash', 'breakfast', 'shoes', 'out'];
 const AXIS = 70, X = m => -420 + m * 12;
-let AT = 'alarm', T = 0;
-let V = { late: false, shoes: false };
+// bath: how many are in the bathroom; late: Sam snoozed; shoes: all four have theirs on
+const LOGIC = {
+  init: { bath: 0, late: false, shoes: false },
+  guard: { 'not snoozed': v => !v.late, 'all ready': v => v.shoes },
+  effect: {
+    snooze: v => ({ ...v, late: true }),
+    'Mia gets up': v => ({ ...v, bath: 1 }),
+    'to the table': v => ({ ...v, bath: 0 }),
+    // a late Sam still has his shoes to find
+    'shoes on': v => ({ ...v, shoes: !v.late }),
+    'wait for Sam': v => ({ ...v, shoes: true }),
+  },
+};
+let AT = 'alarm', V = LOGIC.init, T = 0;
 
 const end = () => (V.late ? 66 : 60);
 const timeOf = id => ({ alarm: 0, mia_wash: 5, leo_wash: 15, sam_wash: V.late ? 33 : 25, breakfast: 35, shoes: 50, out: end() }[id]);
@@ -67,7 +79,7 @@ function sweepLine() {
 }
 
 function marks() {
-  STORY.forEach((id, i) => {
+  IDS.forEach((id, i) => {
     const [sx, sy] = P(X(timeOf(id)), 214);
     group(`data-state="${id}"`, () => {
       out.push(`<circle cx="${n1(sx)}" cy="${n1(sy)}" r="10" fill="#fffdf6" stroke="${INK}" stroke-width="1.1"/>`);
@@ -158,12 +170,12 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(9); ctx.state(AT); };
-  const go = (to, t, change = () => {}) => {
+  const redraw = () => { draw(9); ctx.state(AT, V); };
+  const go = (to, t = timeOf(to.at)) => {
     const from = T;
-    glide(ctx, $('sweep'), [X(from), 0, 0], [X(t), 0, 0], { arc: 0, ms: Math.max(1400, Math.abs(t - from) * 140), clock: [$('clock'), 7 * 60 + from, 7 * 60 + t], then: () => { change(); AT = to; T = t; redraw(); } });
+    glide(ctx, $('sweep'), [X(from), 0, 0], [X(t), 0, 0], { arc: 0, ms: Math.max(1400, Math.abs(t - from) * 140), clock: [$('clock'), 7 * 60 + from, 7 * 60 + t], then: () => { ({ at: AT, v: V } = to); T = t; redraw(); } });
   };
-  const NEXT = { alarm: 'mia_wash', mia_wash: 'leo_wash', leo_wash: 'sam_wash', sam_wash: 'breakfast', breakfast: 'shoes' };
+  const NEXT = { alarm: 'Mia gets up', mia_wash: 'Leo\'s turn', leo_wash: 'Sam\'s turn', sam_wash: 'to the table', breakfast: 'shoes on', shoes: 'wait for Sam' };
   const SAY = {
     mia_wash: 'Mia is up first and takes the bathroom.', leo_wash: 'Mia out, Leo in.', sam_wash: 'Leo out, Sam in at last.',
     breakfast: 'Breakfast for whoever is dressed.', shoes: 'Shoes, coats and bags by the door.',
@@ -171,19 +183,16 @@ function init(ctx) {
 
   ctx.button('next step', () => {
     if (AT === 'out') return ctx.no('They are gone. Play all starts the morning again.');
-    if (AT === 'shoes') {
-      if (V.shoes) return ctx.no('Everyone is ready. Press leave.');
-      ctx.say('Sam is still looking for one shoe. Everyone waits.');
-      return go('shoes', 58, () => { V.shoes = true; });
-    }
-    const to = NEXT[AT];
-    ctx.say(SAY[to]);
-    go(to, timeOf(to), () => { if (to === 'shoes') V.shoes = !V.late; });
+    if (V.shoes) return ctx.no('Everyone is ready. Press leave.');
+    const to = ctx.fire(NEXT[AT], AT, V);
+    if (AT === 'shoes') { ctx.say('Sam is still looking for one shoe. Everyone waits.'); return go(to, 58); }
+    ctx.say(SAY[to.at]);
+    go(to);
   });
   ctx.button('snooze', () => {
-    if (AT !== 'alarm') return ctx.no('Too late for that. Sam is up.');
-    if (V.late) return ctx.no('One snooze only. The next alarm is a parent.');
-    V.late = true; redraw();
+    const to = ctx.fire('snooze', AT, V);
+    if (!to) return ctx.no(AT === 'alarm' ? 'One snooze only. The next alarm is a parent.' : 'Too late for that. Sam is up.');
+    V = to.v; redraw();
     ctx.say('Sam hits snooze. Everything Sam does now comes eight minutes later.');
   });
   ctx.button('Sam goes in now', () => {
@@ -192,23 +201,22 @@ function init(ctx) {
   });
   ctx.button('leave', () => {
     if (AT === 'out') return ctx.no('They are already gone.');
-    if (AT !== 'shoes') return ctx.no('Not yet. Nobody has shoes on.');
-    if (!V.shoes) return ctx.no('Sam has no shoes on. Nobody goes without the others.');
+    const to = ctx.fire('leave', AT, V);
+    if (!to) return ctx.no(AT === 'shoes' ? 'Sam has no shoes on. Nobody goes without the others.' : 'Not yet. Nobody has shoes on.');
     ctx.say(V.late ? 'Out at last, six minutes late. Run!' : 'Out of the door at eight. On time.');
-    go('out', end());
+    go(to);
   });
   ctx.hint('Press Play all, or next step. Try snooze first.');
   redraw();
 
+  const STORY = ctx.run([...Object.values(NEXT).slice(0, -1), 'leave']);
   return {
     goto(id, play) {
-      if (id === 'alarm') V = { late: false, shoes: false };
-      if (id === 'out') V.shoes = true;
-      if (id === 'shoes') V.shoes = !V.late;
+      const to = STORY.find(s => s.at === id);
       ctx.say(NAMES[id] + '.');
-      if (play && id !== AT) go(id, timeOf(id));
-      else { AT = id; T = timeOf(id); redraw(); }
+      if (play && id !== AT) go(to);
+      else { ({ at: AT, v: V } = to); T = timeOf(id); redraw(); }
     },
-    story: STORY,
+    story: IDS,
   };
 }

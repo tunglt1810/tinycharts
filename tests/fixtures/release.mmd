@@ -1,0 +1,88 @@
+---
+title: "From a merged pull request to production"
+---
+stateDiagram-v2
+  [*] --> merged
+  merged: merged on main
+  building: build and tests
+  tests_red: tests failed
+  pushing: image push
+  push_failed: push failed
+  staging: deploy to staging
+  smoke: smoke tests
+  smoke_failed: staging failed
+  approval: release approval
+  rejected: release refused
+  migrating: database migration
+  migration_failed: migration failed
+  rolling_back: rolling back
+  rolled_back: old version back
+  reverted: merge reverted
+  state tests_ok <<choice>>
+  state push_ok <<choice>>
+  state smoke_ok <<choice>>
+  state mig_ok <<choice>>
+  state canary_ok <<choice>>
+  state watch_ok <<choice>>
+  state rollout_ok <<choice>>
+  state soak_ok <<choice>>
+  merged --> building: start the pipeline
+  building --> tests_ok: run the tests
+  building --> tests_ok: a test fails
+  tests_ok --> pushing: [tests pass]
+  tests_ok --> tests_red: [else]
+  tests_red --> reverted: revert
+  pushing --> push_ok: push the image
+  pushing --> push_ok: the registry times out
+  push_ok --> staging: [image stored]
+  push_ok --> push_failed: [else]
+  push_failed --> pushing: retry [tries left]
+  push_failed --> pushing: wait for the registry
+  staging --> smoke: deploy to staging
+  smoke --> smoke_ok: run the smoke tests
+  smoke --> smoke_ok: a smoke test fails
+  smoke_ok --> approval: [smoke tests pass]
+  smoke_ok --> smoke_failed: [else]
+  smoke_failed --> reverted: roll back staging
+  approval --> migrating: approve
+  approval --> rejected: refuse
+  rejected --> reverted: revert
+  migrating --> mig_ok: add the column
+  migrating --> mig_ok: the lock times out
+  mig_ok --> in_production: [migration applied]
+  mig_ok --> migration_failed: [else]
+  migration_failed --> migrating: retry [tries left]
+  migration_failed --> reverted: stop the release
+  state in_production {
+    canary: canary start
+    canary_crash: canary crash
+    watching: canary at 5 %
+    canary_alert: canary alert
+    rollout: full rollout
+    rollout_stuck: rollout stuck
+    soaking: production watch
+    prod_alert: production alert
+    live: live
+    [*] --> canary
+    canary --> canary_ok: start the canary
+    canary --> canary_ok: the canary crashes
+    canary_ok --> watching: [pods ready]
+    canary_ok --> canary_crash: [else]
+    watching --> watch_ok: ten quiet minutes
+    watching --> watch_ok: an alert fires
+    watch_ok --> rollout: [no alert]
+    watch_ok --> canary_alert: [else]
+    rollout --> rollout_ok: replace every pod
+    rollout --> rollout_ok: the rollout stalls
+    rollout_ok --> soaking: [pods ready]
+    rollout_ok --> rollout_stuck: [else]
+    soaking --> soak_ok: one quiet hour
+    soaking --> soak_ok: an alert fires
+    soak_ok --> live: [no alert]
+    soak_ok --> prod_alert: [else]
+  }
+  in_production --> rolling_back: roll back
+  rolling_back --> rolled_back: put the old pods back
+  rolled_back --> reverted: revert
+  reverted --> merged: merge the fix
+  live --> [*]

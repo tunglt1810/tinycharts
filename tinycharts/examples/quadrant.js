@@ -15,17 +15,26 @@ const PLACES = [
   { cap: 'THE TABLE', note: 'eat today', col: '#f1e5cf' },
 ];
 const NAMES = { waiting: 'a full bowl, none sorted', sorting: 'sorting the fruit', sorted: 'every fruit has its place' };
-let N = 0, AT = 'waiting', GATE = [0, 0];
 
 const X = r => 180 + r * 7.2, Y = s => 1150 - (s - 4) * 130;
 const place = ([, r, s]) => (r >= RIPE ? 1 : 0) + (s >= BIG ? 2 : 0);
+// n: fruits sorted so far; q: how many each place holds
+const LOGIC = {
+  init: { n: 0, q: [0, 0, 0, 0] },
+  guard: { 'last fruit': v => v.n === FRUIT.length },
+  effect: {
+    'next fruit': v => { const q = v.q.slice(); q[place(FRUIT[v.n])]++; return { n: v.n + 1, q }; },
+    'a new bowl': () => LOGIC.init,
+  },
+};
+let V = LOGIC.init, AT = 'waiting', GATE = [0, 0];
 const BOWL = [1150, 470];
 const inBowl = k => [BOWL[0] - 66 + (k % 6) * 26 + (Math.floor(k / 6) ? 13 : 0), BOWL[1] - 10 - Math.floor(k / 6) * 18];
 
 function quads() {
   const cells = [[X(0), X(RIPE), Y(BIG), Y(4)], [X(RIPE), X(100), Y(BIG), Y(4)], [X(0), X(RIPE), Y(10), Y(BIG)], [X(RIPE), X(100), Y(10), Y(BIG)]];
   cells.forEach(([x0, x1, y0, y1], q) => {
-    const p = PLACES[q], n = FRUIT.slice(0, N).filter(f => place(f) === q).length, last = N && place(FRUIT[N - 1]) === q;
+    const p = PLACES[q], n = FRUIT.slice(0, V.n).filter(f => place(f) === q).length, last = V.n && place(FRUIT[V.n - 1]) === q;
     group(`id="q${q}"`, () => {
       out.push(`<rect x="${n1(x0 + 6)}" y="${n1(y0 + 6)}" width="${n1(x1 - x0 - 12)}" height="${n1(y1 - y0 - 12)}" rx="10" fill="${p.col}" stroke="${last ? RED : INK}" stroke-width="${last ? 2 : 1.1}"/>`);
       const ty = q < 2 ? y1 - 22 : y0 + 34;
@@ -62,12 +71,12 @@ function side() {
   castDisc(0, 0, 70, 30);
   turn(0, 0, 0, [[34, 0], [64, 26], [78, 44]], '#cfe0e8', { cap: '#e7eff3', seam: false });
   OX = 700; OY = 0;
-  for (let k = FRUIT.length - 1; k >= N; k--) { const [bx, by] = inBowl(k); fruitDot(bx, by, FRUIT[k][3], 12); }
-  _text(BOWL[0], BOWL[1] + 104, `the bowl: ${FRUIT.length - N} left`, { size: 14, anchor: 'middle', col: LEAD });
+  for (let k = FRUIT.length - 1; k >= V.n; k--) { const [bx, by] = inBowl(k); fruitDot(bx, by, FRUIT[k][3], 12); }
+  _text(BOWL[0], BOWL[1] + 104, `the bowl: ${FRUIT.length - V.n} left`, { size: 14, anchor: 'middle', col: LEAD });
   person(1260, 640, { shirt: PAL.sky, pants: PAL.navy, hair: 'bun', arm: 'hold', look: -1 });
   person(1132, 1036, { shirt: PAL.rose, pants: PAL.slate, hair: 'short', kid: true, arm: 'down', look: -1 });
   // the scanner gate: each fruit passes through it to be measured
-  const gx = 980, gy = 700, f = N ? FRUIT[N - 1] : null;
+  const gx = 980, gy = 700, f = V.n ? FRUIT[V.n - 1] : null;
   OX = 1000; OY = 640;
   box(-44, -14, 0, 88, 28, 6, { left: PAL.stone, top: '#e6e1d6', marks: false });
   box(-44, -14, 6, 12, 28, 80, { left: PAL.sage, top: '#dfe6d6', marks: false });
@@ -109,7 +118,10 @@ function draw(seed) {
   OX = 700; OY = 0;
   quads();
   axes();
-  FRUIT.slice(0, N).forEach((f, k) => group(`id="f${k}"`, () => { fruitDot(X(f[1]), Y(f[2]), f[3], 13); _text(X(f[1]) + 20, Y(f[2]) + 5, f[0], { size: 13, col: LEAD }); }));
+  FRUIT.slice(0, V.n).forEach((f, k) => group(`id="f${k}"`, () => { 
+    const x = X(f[1]), left = x + 32 + textW(f[0], 13) > X(f[1] >= RIPE ? 100 : RIPE);
+    fruitDot(x, Y(f[2]), f[3], 13); _text(x + (left ? -20 : 20), Y(f[2]) + 5, f[0], { size: 13, col: LEAD, anchor: left ? 'end' : 'start' });
+  }));
   side();
   let px = 960;
   for (const id of ['waiting', 'sorting', 'sorted']) {
@@ -119,21 +131,20 @@ function draw(seed) {
   }
   title('a quadrant', 'Sorting the fruit bowl');
   subtitle('two measures, two lines, four places');
-  status(`${N} of ${FRUIT.length} sorted`, N ? `the ${FRUIT[N - 1][0]}: to ${PLACES[place(FRUIT[N - 1])].cap.toLowerCase()}` : NAMES.waiting);
+  status(`${V.n} of ${FRUIT.length} sorted`, V.n ? `the ${FRUIT[V.n - 1][0]}: to ${PLACES[place(FRUIT[V.n - 1])].cap.toLowerCase()}` : NAMES.waiting);
   footnote('Illustrative: made-up readings for twelve fruits. A fruit on a line counts as over it.');
   finish();
 }
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(28); ctx.state(AT); };
+  const redraw = () => { draw(28); ctx.state(AT, V); };
   const ns = 'http://www.w3.org/2000/svg';
   // the fruit flies from the bowl to its spot while the gauge bars fill
-  const pick = then => {
-    const k = N, f = FRUIT[k], [ax, ay] = inBowl(k), bx = X(f[1]), by = Y(f[2]), g = document.createElementNS(ns, 'circle');
+  const pick = (to, then) => {
+    const k = V.n, f = FRUIT[k], [ax, ay] = inBowl(k), bx = X(f[1]), by = Y(f[2]), g = document.createElementNS(ns, 'circle');
     g.setAttribute('r', '11'); g.setAttribute('fill', f[3]); g.setAttribute('stroke', INK);
-    N++; AT = N === FRUIT.length ? 'sorted' : 'sorting';
-    const keep = N; N = k; redraw(); N = keep;
+    AT = to.at; redraw();
     $('art').append(g);
     const bars = [...document.querySelectorAll('#gauge .bar')], beam = $('beam'), [gx, gy] = GATE;
     // as in the original: the fruit stops in the gate, is scanned, and only then goes to its place
@@ -148,39 +159,40 @@ function init(ctx) {
       beam.setAttribute('opacity', k > 0.3 && k < 0.7 ? n1(0.55 + 0.45 * Math.sin(k * 60) ** 2) : '.25');
       bars.forEach((b, i) => { b.setAttribute('fill', f[3]); b.setAttribute('width', n1(190 * m * (i ? (f[2] - 4) / 6 : f[1] / 100))); });
     };
-    const done = () => { g.remove(); redraw(); ctx.hop($('q' + place(f))); then(f); };
+    const done = () => { g.remove(); V = to.v; redraw(); ctx.hop($('q' + place(f))); then(f); };
     if (ctx.still) { step(1); done(); } else _job(ctx, [_raf(2200, step)], 2200, done);
   };
   const empty = then => {
-    const dots = FRUIT.slice(0, N).map((f, k) => [$('f' + k), X(f[1]), Y(f[2]), ...inBowl(k)]);
+    const dots = FRUIT.slice(0, V.n).map((f, k) => [$('f' + k), X(f[1]), Y(f[2]), ...inBowl(k)]);
     tween(ctx, 1000, t => dots.forEach(([el, ax, ay, bx, by]) => el && el.setAttribute('transform', `translate(${n1((bx - ax) * t)} ${n1((by - ay) * t - Math.sin(Math.PI * t) * 80)})`)), () => {
-      N = 0; AT = 'waiting'; redraw(); then();
+      V = LOGIC.init; AT = 'waiting'; redraw(); then();
     });
   };
   ctx.button('next fruit', () => {
-    if (AT === 'sorted') return ctx.no('The bowl is empty. Every fruit has its place.');
-    pick(f => ctx.say(`The ${f[0]}: ${f[1]} % ripe, ${f[2]} cm across. To ${PLACES[place(f)].cap.toLowerCase()}, ${PLACES[place(f)].note}.`));
+    const to = ctx.fire('next fruit', AT, V);
+    if (!to) return ctx.no('The bowl is empty. Every fruit has its place.');
+    pick(to, f => ctx.say(`The ${f[0]}: ${f[1]} % ripe, ${f[2]} cm across. To ${PLACES[place(f)].cap.toLowerCase()}, ${PLACES[place(f)].note}.`));
   });
   ctx.button('a new bowl', () => {
-    if (AT !== 'sorted') return ctx.no(`Sort the bowl first: ${N} of ${FRUIT.length} so far.`);
+    if (!ctx.fire('a new bowl', AT, V)) return ctx.no(`Sort the bowl first: ${V.n} of ${FRUIT.length} so far.`);
     empty(() => ctx.say('A new bowl of twelve.'));
   });
   ctx.hint('Press Play all, or next fruit.');
   redraw();
 
-  const STORY = [['waiting', 0], ['sorting', 1], ['sorting', 2], ['sorting', 3], ['sorting', 6], ['sorted', 12]];
+  const ALL = ctx.run(FRUIT.map(() => 'next fruit')), STORY = [0, 1, 2, 3, 6, 12];
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((n, k) => k > si && ALL[n].at === id) : -1;
+      if (j < 0) j = STORY.findIndex(n => ALL[n].at === id);
       si = j;
-      const n = STORY[j][1], say = () => ctx.say(n ? `${n} of ${FRUIT.length} sorted.` : NAMES.waiting + '.');
-      if (play && n > 0) { N = n - 1; AT = N ? 'sorting' : 'waiting'; redraw(); return pick(say); }
-      if (play && n === 0 && N > 0) return empty(say);
-      N = n; AT = id; say();
+      const n = STORY[j], say = () => ctx.say(n ? `${n} of ${FRUIT.length} sorted.` : NAMES.waiting + '.');
+      if (play && n > 0) { ({ at: AT, v: V } = ALL[n - 1]); redraw(); return pick(ALL[n], say); }
+      if (play && n === 0 && V.n > 0) return empty(say);
+      V = ALL[n].v; AT = id; say();
       redraw();
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(n => ALL[n].at),
   };
 }

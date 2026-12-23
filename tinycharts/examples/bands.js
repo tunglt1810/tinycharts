@@ -21,12 +21,32 @@ const SCRIPT = [
   ['fine', ['w', 'w', 'w', 'w', 'w', 'w', 'w', 'w', 'w', 'w'], 'Midnight again: 11.5 °C. A whole day, never two hours out of the band.'],
 ];
 
-const fresh = () => ({ at: 'fine', h: 0, t: 13, heater: false, vent: false, red: 0, hist: [{ h: 0, t: 13, heater: false, vent: false }] });
+// red: hours spent in a red band with nothing working against it
+const idle = v => (v.band === 'cold' && !v.heater) || (v.band === 'hot' && !v.vent);
+const LOGIC = {
+  init: { band: 'fine', heater: false, vent: false, red: 0 },
+  guard: {
+    'first hour': v => v.red === 0,
+    'vent is open': v => v.vent, 'vent is shut': v => !v.vent,
+    'heater is on': v => v.heater, 'heater is off': v => !v.heater,
+  },
+  effect: {
+    'wait an hour': v => ({ ...v, red: idle(v) ? v.red + 1 : 0 }),
+    'night falls': v => ({ ...v, band: 'cold', red: 0 }),
+    'cold wind': v => ({ ...v, band: 'cold', red: 0 }),
+    'sun comes out': v => ({ ...v, band: 'hot', red: 0 }),
+    'heater on': v => ({ ...v, heater: true, red: 0 }),
+    // heating stops once warm enough; in the hot band it only stops adding heat
+    'heater off': v => ({ ...v, heater: false, band: v.band === 'hot' ? 'hot' : 'fine' }),
+    'open vent': v => ({ ...v, vent: true, red: 0 }),
+    'shut vent': v => ({ ...v, vent: false, band: v.band === 'cold' ? 'cold' : 'fine' }),
+  },
+};
+const fresh = () => ({ at: 'fine', h: 0, t: 13, ...LOGIC.init, hist: [{ h: 0, t: 13, heater: false, vent: false }] });
 let S = fresh(), TV = 0, POS = 0, GHOST = null, TW = null;
 
 const clock = h => `${String(Math.floor(h) % 25).padStart(2, '0')}:${h % 1 ? '30' : '00'}`;
 const deg = t => `${n1(t)} °C`;
-const band = t => (t < 10 ? 'cold' : t > 30 ? 'hot' : 'fine');
 const push = (s, e) => ({ ...s, ...e, hist: [...s.hist, { h: e.h ?? s.h, t: e.t ?? s.t, heater: e.heater ?? s.heater, vent: e.vent ?? s.vent }] });
 // the temperature and what is on, at any time of the day drawn so far
 function sample(s, tv) {
@@ -38,50 +58,36 @@ function sample(s, tv) {
   return { t, heater: a.heater, vent: a.vent };
 }
 
-// one press, as the statechart has it: a new day-state, or { no }
-function hour(s) {
-  if ((s.at === 'cold' || s.at === 'hot') && s.red >= 1) {
-    if (s.at === 'cold') return { no: `A second hour under 10 °C would harm the seedlings. ${s.vent ? 'Shut the vent, then switch the heater on.' : 'Switch the heater on.'}` };
-    return { no: `A second hour over 30 °C would scorch the seedlings. ${s.heater ? 'Switch the heater off, then open the vent.' : 'Open the vent.'}` };
-  }
+// One press: a new day-state, or { no }. The temperature picks the event of an
+// hour, and the statechart says whether the event can happen.
+const take = (ctx, s, event, say, e = {}) => { const to = ctx.fire(event, s.at, s); return to ? { s: push({ ...to.v, at: to.at }, e), say } : null; };
+function hour(ctx, s) {
   if (s.h + 1 > 24.01) s = { ...s, h: 0, hist: [{ h: 0, t: s.t, heater: s.heater, vent: s.vent }] };
-  let n = s.t + DRIFT[Math.floor(s.h) % 24] + (s.heater ? HEAT : 0) - (s.vent ? AIR : 0), nextAt = s.at, red = 0;
-  if (nextAt === 'fine') nextAt = band(n);
-  else if (nextAt === 'cold') { n = Math.min(n, 9.5); red = s.red + 1; }
-  else if (nextAt === 'hot') { n = Math.max(n, 30.5); red = s.red + 1; }
-  else if (nextAt === 'heating' && n > 30) nextAt = 'hot';
-  else if (nextAt === 'venting' && n < 10) nextAt = 'cold';
+  let n = s.t + DRIFT[Math.floor(s.h) % 24] + (s.heater ? HEAT : 0) - (s.vent ? AIR : 0), event = 'wait an hour';
+  if (s.at === 'cold') n = Math.min(n, 9.5);
+  else if (s.at === 'hot') n = Math.max(n, 30.5);
+  else if (n > 30 && s.at !== 'venting') event = 'sun comes out';
+  else if (n < 10 && s.at !== 'heating') event = 'night falls';
   n = Math.round(Math.max(1, Math.min(39, n)) * 2) / 2;
-  const say = nextAt === s.at ? `${clock(s.h + 1)}: ${deg(n)}.`
-    : nextAt === 'cold' ? `${clock(s.h + 1)}: ${deg(n)}. Night falls: too cold.` : `${clock(s.h + 1)}: ${deg(n)}. The sun comes out: too hot${s.heater ? ', with the heater still on' : ''}.`;
-  return { s: push(s, { h: s.h + 1, t: n, at: nextAt, red }), say };
+  const say = `${clock(s.h + 1)}: ${deg(n)}.${event === 'night falls' ? ' Night falls: too cold.' : event === 'sun comes out' ? ` The sun comes out: too hot${s.heater ? ', with the heater still on' : ''}.` : ''}`;
+  return take(ctx, s, event, say, { h: s.h + 1, t: n }) || { no: s.at === 'cold'
+    ? `A second hour under 10 °C would harm the seedlings. ${s.vent ? 'Shut the vent, then switch the heater on.' : 'Switch the heater on.'}`
+    : `A second hour over 30 °C would scorch the seedlings. ${s.heater ? 'Switch the heater off, then open the vent.' : 'Open the vent.'}` };
 }
-function heater(s) {
-  switch (s.at) {
-    case 'cold': return s.vent ? { no: 'Shut the vent first: the heat would go straight out.' }
-      : { s: push(s, { at: 'heating', heater: true, red: 0 }), say: 'The heater goes on. The vent stays shut.' };
-    case 'heating': return s.t < 10 ? { no: `Still ${deg(s.t)}. Leave the heater on until it is over 10 °C.` }
-      : { s: push(s, { at: 'fine', heater: false }), say: `${deg(s.t)}, warm enough. The heater goes off.` };
-    case 'hot': return s.heater ? { s: push(s, { heater: false }), say: 'The heater goes off. Now the vent can open.' } : { no: 'The heater is off already. Open the vent.' };
-    case 'venting': return { no: 'The vent is open: the heater and the vent are never on together.' };
-    default: return { no: `It is ${deg(s.t)}. The heater is for nights under 10 °C.` };
-  }
+function heater(ctx, s) {
+  if (s.at === 'heating' && s.t < 10) return { no: `Still ${deg(s.t)}. Leave the heater on until it is over 10 °C.` };
+  return take(ctx, s, s.heater ? 'heater off' : 'heater on', { cold: 'The heater goes on. The vent stays shut.', heating: `${deg(s.t)}, warm enough. The heater goes off.`, hot: 'The heater goes off. Now the vent can open.' }[s.at])
+    || { no: { cold: 'Shut the vent first: the heat would go straight out.', hot: 'The heater is off already. Open the vent.', venting: 'The vent is open: the heater and the vent are never on together.', fine: `It is ${deg(s.t)}. The heater is for nights under 10 °C.` }[s.at] };
 }
-function vent(s) {
-  switch (s.at) {
-    case 'hot': return s.heater ? { no: 'Switch the heater off first: the heater and the vent are never on together.' }
-      : { s: push(s, { at: 'venting', vent: true, red: 0 }), say: 'The vent opens. The hot air goes out.' };
-    case 'venting': return s.t > 30 ? { no: `Still ${deg(s.t)}. Keep the vent open until it is under 30 °C.` }
-      : { s: push(s, { at: 'fine', vent: false }), say: `${deg(s.t)}. The vent shuts.` };
-    case 'cold': return s.vent ? { s: push(s, { vent: false }), say: 'The vent shuts. Now the heater can go on.' } : { no: 'The vent is shut already. Switch the heater on.' };
-    case 'heating': return { no: 'The heater is on: the heater and the vent are never on together.' };
-    default: return { no: `It is ${deg(s.t)}, fine. The vent opens over 30 °C.` };
-  }
+function vent(ctx, s) {
+  if (s.at === 'venting' && s.t > 30) return { no: `Still ${deg(s.t)}. Keep the vent open until it is under 30 °C.` };
+  return take(ctx, s, s.vent ? 'shut vent' : 'open vent', { hot: 'The vent opens. The hot air goes out.', venting: `${deg(s.t)}. The vent shuts.`, cold: 'The vent shuts. Now the heater can go on.' }[s.at])
+    || { no: { hot: 'Switch the heater off first: the heater and the vent are never on together.', cold: 'The vent is shut already. Switch the heater on.', heating: 'The heater is on: the heater and the vent are never on together.', fine: `It is ${deg(s.t)}, fine. The vent opens over 30 °C.` }[s.at] };
 }
-function wind(s) {
-  if (s.at !== 'venting') return { no: s.vent ? 'The cold wind is blowing in already.' : 'The vent is shut, so the cold wind stays outside.' };
+function wind(ctx, s) {
   const h = Math.min(24, s.h + 0.5), t = Math.min(s.t - 12, 8);
-  return { s: push(s, { h, t, at: 'cold', red: 0 }), say: `A cold wind through the open vent: ${deg(t)} in half an hour.` };
+  return take(ctx, s, 'cold wind', `A cold wind through the open vent: ${deg(t)} in half an hour.`, { h, t })
+    || { no: s.vent ? 'The cold wind is blowing in already.' : 'The vent is shut, so the cold wind stays outside.' };
 }
 const ACT = { w: hour, heater, vent };
 
@@ -315,7 +321,7 @@ function strip() {
 }
 
 // ---- the band chart
-const X0 = 170, X1 = 1290, CT = 985, CB = 1185;
+const X0 = 170, X1 = 1200, CT = 985, CB = 1185;
 const xh = h => X0 + h / 24 * (X1 - X0), yt = t => CB - t * (CB - CT) / 40;
 function chart() {
   const now = sample(S, TV);
@@ -327,12 +333,12 @@ function chart() {
   dash([X0, yt(10)], [X1, yt(10)], RED, 9, 6, 1.4);
   dash([X0, yt(30)], [X1, yt(30)], RED, 9, 6, 1.4);
   for (const t of [18, 24]) out.push(`<line x1="${X0}" y1="${n1(yt(t))}" x2="${X1}" y2="${n1(yt(t))}" stroke="${PAL.leaf}" stroke-width="1.4" stroke-dasharray="2 4"/>`);
-  _text(X1 - 8, yt(30) - 7, 'too hot: over 30 °C', { size: 15, col: RED, anchor: 'end' });
-  _text(X1 - 8, yt(10) + 19, 'too cold: under 10 °C', { size: 15, col: RED, anchor: 'end' });
-  _text(X1 - 8, yt(24) - 7, 'best for seedlings: under 24 °C', { size: 14, col: '#5d7f52', anchor: 'end' });
-  _text(X1 - 8, yt(18) + 17, 'and over 18 °C', { size: 14, col: '#5d7f52', anchor: 'end' });
+  for (const [t, col, a, b] of [[35, RED, 'too hot:', 'over 30 °C'], [21, '#5d7f52', 'seedlings like', '18 to 24 °C'], [5, RED, 'too cold:', 'under 10 °C']]) {
+    _text(X1 + 14, yt(t) - 3, a, { size: 14, col });
+    _text(X1 + 14, yt(t) + 15, b, { size: 14, col });
+  }
   for (const [t, w] of [[34, 'TOO HOT'], [26, 'FINE'], [4, 'TOO COLD']]) _text(X0 + 12, yt(t) + 5, w, { cls: 'cap', size: 15, col: LEAD, extra: 'letter-spacing="1.5"' });
-  for (const [h, w] of [[3, 'NIGHT'], [5, 'EARLY'], [6.8, 'DAWN'], [9.5, 'MORNING'], [12.5, 'MIDDAY'], [16, 'AFTERNOON'], [19.5, 'EVENING'], [22.5, 'NIGHT']]) _text(xh(h), CT + 20, w, { cls: 'cap', size: 13, col: MUTE, anchor: 'middle', extra: 'letter-spacing="1.5"' });
+  for (const [h, w] of [[3, 'NIGHT'], [5, 'EARLY'], [6.8, 'DAWN'], [9.5, 'MORNING'], [12.5, 'MIDDAY'], [16, 'AFTERNOON'], [19.5, 'EVENING'], [22.5, 'NIGHT']]) _text(xh(h), CT - 7, w, { cls: 'cap', size: 13, col: MUTE, anchor: 'middle', extra: 'letter-spacing="1.5"' });
   // the axes
   line([[X0, CT - 14], [X0, CB]], { w: 1.2, col: LEAD, over: 0 });
   line([[X0, CB], [X1 + 14, CB]], { w: 1.2, col: LEAD, over: 0 });
@@ -385,7 +391,7 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { GHOST = null; TW = null; TV = S.h; draw(SEED); ctx.state(S.at); };
+  const redraw = () => { GHOST = null; TW = null; TV = S.h; draw(SEED); ctx.state(S.at, S); };
   const dim = () => document.querySelectorAll('#art [data-state]').forEach(el => el.classList.remove('lit'));
   let job = null;
   // a move: time runs hour by hour, the red ring glides along the strip, the vent swings
@@ -409,14 +415,14 @@ function init(ctx) {
       else { const g = $('ghost'); if (g) g.setAttribute('transform', `translate(${n1(GHOST - gx)} 0)`); }
     }, redraw);
   };
-  const press = fn => () => { const r = fn(S); if (r.no) return ctx.no(r.no); POS = -1; move(r.s, r.say); };
+  const press = fn => () => { const r = fn(ctx, S); if (r.no) return ctx.no(r.no); POS = -1; move(r.s, r.say); };
   ctx.button('wait an hour', press(hour));
   ctx.button('heater on / off', press(heater));
   ctx.button('vent open / shut', press(vent));
   ctx.button('cold wind', press(wind));
   ctx.hint('Press Play all, or wait an hour. Try the vent with the heater on.');
   // the scripted day up to stop i, with no motion
-  const replay = i => { let s = fresh(); for (let k = 1; k <= i; k++) for (const a of SCRIPT[k][1]) s = ACT[a](s).s; return s; };
+  const replay = i => { let s = fresh(); for (let k = 1; k <= i; k++) for (const a of SCRIPT[k][1]) s = ACT[a](ctx, s).s; return s; };
   redraw();
 
   return {
@@ -424,7 +430,7 @@ function init(ctx) {
       const next = POS >= 0 ? SCRIPT[POS + 1] : null;
       if (play && next && next[0] === id) {
         let s = S;
-        for (const a of next[1]) s = ACT[a](s).s;
+        for (const a of next[1]) s = ACT[a](ctx, s).s;
         POS++;
         return move(s, next[2]);
       }

@@ -27,10 +27,11 @@ function flowArrow(pts, { dashed = false, col = RED, w = 1.8 } = {}) {
   _head(...pts.slice(-2), 14, col);
 }
 
+let _NOW = 'now';
 function nowTag(sx, sy) {
-  const w = 46, h = 22;
+  const w = _NOW.length > 3 ? 82 : 46, h = 22;
   out.push(`<g class="now"><path d="${pathOf([[sx - w / 2, sy - h], [sx + w / 2, sy - h], [sx + w / 2, sy], [sx + 5, sy], [sx, sy + 7], [sx - 5, sy], [sx - w / 2, sy]], true)}" fill="${RED}"/>` +
-    `<text class="cap" x="${n1(sx)}" y="${n1(sy - 6)}" font-size="14" fill="${PAPER}" text-anchor="middle">now</text></g>`);
+    `<text class="cap" x="${n1(sx)}" y="${n1(sy - 6)}" font-size="14" fill="${PAPER}" text-anchor="middle">${_NOW}</text></g>`);
 }
 
 function litRing(pts) {

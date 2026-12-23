@@ -16,9 +16,20 @@ const SAY = {
   proofing: 'In the tin it rises again, for nearly an hour.', baking: 'Thirty-two minutes at 230 °C.',
   cooling: 'Out of the oven. On the rack it still cooks inside.', sliced: 'Ten minutes, and it is gone.',
 };
-const WAITS = { first_rise: true, cooling: true };
+// the waiting steps, and whether the wait is over
+const WAITS = { first_rise: v => v.doubled, cooling: v => v.cool };
 const X0 = -500, LEN = 1000, OFF = 150;
-let AT = 'bowl', HEAD = X0, DONE = { first_rise: false, cooling: false };
+const LOGIC = {
+  init: { doubled: false, baked: false, cool: false, cutHot: false },
+  guard: { doubled: v => v.doubled, cool: v => v.cool },
+  effect: {
+    // waiting raises the dough before the oven, and cools the loaf after it
+    wait: v => (v.baked ? { ...v, cool: true } : { ...v, doubled: true }),
+    'out of the oven': v => ({ ...v, baked: true }),
+    'slice it': v => ({ ...v, cutHot: !v.cool }),
+  },
+};
+let AT = 'bowl', V = LOGIC.init, HEAD = X0;
 let SPANS = [];
 
 const ix = id => STEPS.findIndex(s => s[0] === id);
@@ -28,10 +39,10 @@ const minutesAt = x => (x - X0) / LEN * STEPS.reduce((t, s) => t + s[2], 0);
 const clock = m => { const t = 8 * 60 + Math.round(m); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 // where the playhead stands in each state: a waiting step starts at its
 // beginning and the wait walks it to the end; any other step is done at once
-const headOf = (id, waited) => {
+const headOf = (id, v) => {
   if (id === 'bowl') return X0;
   const s = SPANS[ix(id)];
-  return WAITS[id] && !waited ? s.a : s.b;
+  return WAITS[id] && !WAITS[id](v) ? s.a : s.b;
 };
 
 function wisps(sx, sy, n = 3) {
@@ -42,7 +53,7 @@ function prop(id) {
   const [x, y] = propAt(id);
   if (id === 'mixing') {
     box(x - 70, y - 20, 0, 34, 26, 40, { left: PAL.cream, top: PAL.sand, marks: false });
-    faceText('left', x - 70, y + 6, 26, 'FLOUR', { size: 10 });
+    faceText('left', x - 53, y + 6, 26, 'FLOUR', { size: 8 });
     turn(x + 10, y, 0, [[14, 0], [26, 20]], PAL.sky, { wall: 2, sink: 5, cap: PAL.cream });
     cyl(x + 50, y - 30, 0, 8, 24, PAL.mint, { cap: '#cfe3ec' });
   } else if (id === 'kneading') {
@@ -53,7 +64,7 @@ function prop(id) {
     box(x - 70, y - 8, 0, 10, 80, 54, { left: PAL.stone, top: PAL.grey, marks: false });
     for (let k = 0; k < 5; k++) { const a = P(x - 60, y + k * 15, 50), b = P(x - 60, y + k * 15, 6); line([a, b], { w: 0.8, over: 0 }); }
     turn(x + 10, y + 20, 0, [[14, 0], [26, 20]], PAL.blue, { wall: 2, sink: 5, cap: PAL.cream });
-    const [bx, by] = P(x + 10, y + 20, 20); shape(blob(bx, by - 6 - (DONE.first_rise ? 10 : 0), 30, DONE.first_rise ? 18 : 9, 0.06, 6), '#f5ecd8');
+    const [bx, by] = P(x + 10, y + 20, 20); shape(blob(bx, by - 6 - (V.doubled ? 10 : 0), 30, V.doubled ? 18 : 9, 0.06, 6), '#f5ecd8');
     shape([[bx - 20, by - 10], [bx + 26, by - 24], [bx + 34, by - 4], [bx - 6, by + 6]], PAL.rose, { w: 0.9 });
   } else if (id === 'shaping') {
     box(x - 24, y - 14, 0, 48, 28, 18, { left: '#8e96a3', top: '#b9bfc9', marks: false });
@@ -153,54 +164,50 @@ function draw(seed) {
 function init(ctx) {
   const $ = id => document.getElementById(id);
   const steam = t => document.querySelectorAll('#art .wisp').forEach((w, i) => rise(w, (t * 0.25 + i / 3) % 1, 16, -46, 0.6, 1.5));
-  const redraw = () => { draw(11); ctx.state(AT); steam(0); };
+  const redraw = () => { draw(11); ctx.state(AT, V); steam(0); };
   // the playhead walks the tape; the baker follows a beat later
-  const move = (to, change = () => {}) => {
-    const from = HEAD, was = bakerAt(AT);
-    change();
-    const end = headOf(to, DONE[to]);
+  const move = to => {
+    const from = HEAD, was = bakerAt(AT), end = headOf(to.at, to.v);
     hops(ctx, $('head'), [[from, 0, 4], [end, 0, 4]], { arc: 0, rest: 0, clock: [$('clock'), minutesAt(from), minutesAt(end)], then: () => {
-      AT = to; HEAD = end; redraw();
-      if (bakerAt(to)[0] !== was[0]) arrive(ctx, $('baker'), was, bakerAt(to), { delay: 0 });
+      ({ at: AT, v: V } = to); HEAD = end; redraw();
+      if (bakerAt(AT)[0] !== was[0]) arrive(ctx, $('baker'), was, bakerAt(AT), { delay: 0 });
     } });
   };
-  const NEXT = { bowl: 'mixing', mixing: 'kneading', kneading: 'first_rise', first_rise: 'shaping', shaping: 'proofing', proofing: 'baking', baking: 'cooling' };
 
   ctx.button('next step', () => {
-    if (AT === 'first_rise' && !DONE.first_rise) return ctx.no('It has not doubled yet. Wait.');
-    if (AT === 'cooling') return ctx.no('Cooling is the last wait. Then slice it.');
     if (AT === 'sliced') return ctx.no('All gone. Play all bakes another.');
-    const to = NEXT[AT];
-    ctx.say(SAY[to]);
+    const to = ctx.fire(AT === 'baking' ? 'out of the oven' : 'next step', AT, V);
+    if (!to) return ctx.no(AT === 'cooling' ? 'Cooling is the last wait. Then slice it.' : 'It has not doubled yet. Wait.');
+    ctx.say(SAY[to.at]);
     move(to);
   });
   ctx.button('wait', () => {
-    if (!WAITS[AT]) return ctx.no('Nothing here needs waiting for. Press next step.');
-    if (DONE[AT]) return ctx.no(AT === 'cooling' ? 'It is cool. Slice it.' : 'It has doubled. Shape it.');
+    const to = ctx.fire('wait', AT, V);
+    if (!to) return ctx.no('Nothing here needs waiting for. Press next step.');
+    if (WAITS[AT](V)) return ctx.no(AT === 'cooling' ? 'It is cool. Slice it.' : 'It has doubled. Shape it.');
     ctx.say(AT === 'cooling' ? 'An hour on the rack. Now it is cool.' : 'An hour and a half. It has doubled.');
-    move(AT, () => { DONE[AT] = true; });
+    move(to);
   });
   ctx.button('slice it', () => {
-    if (AT !== 'cooling') return ctx.no(AT === 'sliced' ? 'Already sliced.' : 'There is no loaf yet.');
-    if (!DONE.cooling) return ctx.no('Too hot. Inside it is still cooking. Wait an hour.');
+    const to = ctx.fire('slice it', AT, V);
+    if (!to) return ctx.no(AT === 'cooling' ? 'Too hot. Inside it is still cooking. Wait an hour.' : AT === 'sliced' ? 'Already sliced.' : 'There is no loaf yet.');
     ctx.say(SAY.sliced);
-    move('sliced');
+    move(to);
   });
   ctx.hint('Press Play all, or next step.');
   redraw();
 
-  const STORY = ['bowl', 'mixing', 'kneading', 'first_rise', 'shaping', 'proofing', 'baking', 'cooling', 'sliced'];
+  // a waiting step is shown with its wait done
+  const STORY = ctx.run(['next step', 'next step', 'next step', 'wait', 'next step', 'next step', 'next step', 'out of the oven', 'wait', 'slice it'])
+    .filter(s => !WAITS[s.at] || WAITS[s.at](s.v));
   return {
     goto(id, play) {
-      const k = STORY.indexOf(id);
-      if (id === 'bowl') DONE = { first_rise: false, cooling: false };
-      // in the story, a waiting step is shown with its wait done
-      DONE.first_rise = k >= 3; DONE.cooling = k >= 7;
+      const to = STORY.find(s => s.at === id);
       ctx.say(SAY[id]);
-      if (play && id !== AT) move(id);
-      else { AT = id; HEAD = headOf(id, DONE[id]); redraw(); }
+      if (play && id !== AT) move(to);
+      else { ({ at: AT, v: V } = to); HEAD = headOf(AT, V); redraw(); }
     },
     tick: steam,
-    story: STORY,
+    story: STORY.map(s => s.at),
   };
 }

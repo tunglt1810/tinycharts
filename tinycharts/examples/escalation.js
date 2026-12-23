@@ -2,13 +2,21 @@
 const ABOUT = 'who takes it next, if no one answers';
 const LEVELS = [
   { id: 'platform', who: 'platform guard', lim: 10, within: 'answers within 10 min', late: 'no answer in 10 min', found: 'under the bench', look: { shirt: PAL.navy, pants: PAL.slate, hair: 'cap' } },
-  { id: 'office', who: 'ticket office', lim: 30, within: 'answers within 30 min', late: 'no answer in 30 min', found: 'handed in at the window', look: { shirt: PAL.sage, pants: PAL.slate, hair: 'bob' } },
+  { id: 'office', who: 'ticket office', lim: 30, within: 'answers within 30 min', late: 'no answer in 30 min', found: 'handed to the clerk', look: { shirt: PAL.sage, pants: PAL.slate, hair: 'bob' } },
   { id: 'manager', who: 'station manager', lim: 120, within: 'answers within 2 hours', late: 'no answer in 2 hours', found: 'still on the 9:40 train', look: { shirt: PAL.blue, pants: 'black', hair: 'short' } },
   { id: 'depot', who: 'lost property', lim: 0, within: 'answers within 2 days', late: '', found: 'sent from the depot', look: { shirt: PAL.rose, pants: PAL.slate, hair: 'bun' } },
 ];
 const NAMES = { platform: 'the platform guard has it', office: 'the ticket office has it', manager: 'the station manager has it', depot: 'lost property has it', found: 'the bag is found' };
 const CW = 330, CH = 112, GREEN = '#5f8f6a';
-let AT = 'platform', LV = 0;
+const LOGIC = {
+  init: { level: 0, answered: false },
+  effect: {
+    wait: v => ({ ...v, level: v.level + 1 }),
+    'they answer': v => ({ ...v, answered: true }),
+    'a new bag is lost': () => LOGIC.init,
+  },
+};
+let AT = 'platform', V = LOGIC.init;
 
 const card = i => [80 + i * 120, 1060 - i * 200];
 const bagAt = i => i < 0 ? [1222, 1112] : [card(i)[0] + CW + 30, card(i)[1] + CH - 4];
@@ -21,7 +29,7 @@ function suitcase(sx, sy, s = 1) {
 }
 
 function level(i) {
-  const L = LEVELS[i], [x, y] = card(i), lit = i === LV && AT !== 'found', past = i < LV;
+  const L = LEVELS[i], [x, y] = card(i), lit = i === V.level && AT !== 'found', past = i < V.level;
   if (i < LEVELS.length - 1) {
     const ny = card(i + 1)[1], ax = x + 150;
     line([[ax, y], [ax, ny + CH + 30]], { w: 1.1, over: 0 });
@@ -49,7 +57,7 @@ function building() {
     if (k) { windowL(14, y0 + 90, h - 58, 34, 36); windowL(76, y0 + 90, h - 58, 34, 36); }
     for (let r = 0; r < Math.floor((h - 20) / 80); r++) { windowR(130, y0 + 78, 22 + r * 80, 28, 36); windowR(130, y0 + 38, 22 + r * 80, 28, 36); }
     if (k === 0) faceText('left', 65, 90, 22, 'STATION', { size: 16, cls: 'cap' });
-    const lit = k === LV && AT !== 'found';
+    const lit = k === V.level && AT !== 'found';
     if (k === 0) { box(10, 20, h, 60, 14, 12, { left: PAL.wood, top: '#d8b98e', marks: false }); }
     if (k === 3) for (let s = 0; s < 3; s++) box(14 + s * 34, y0 + 10, h, 26, 16, 18, { left: [PAL.brick, PAL.blue, PAL.mustard][s], marks: false });
     if (k === 2) box(20, y0 + 20, h, 40, 24, 22, { left: PAL.wood, top: '#d8b98e', marks: false });
@@ -64,7 +72,7 @@ function resolved() {
   _text(x + w / 2, y + 32, 'RESOLVED', { size: 17, anchor: 'middle', cls: 'cap', col: GREEN });
   person(x + w / 2 + 22, y + 170, { shirt: PAL.mustard, pants: PAL.slate, hair: 'long', arm: done ? 'up' : 'down' });
   _text(x + w / 2, y + 204, done ? 'found' : 'not yet', { size: 16, anchor: 'middle' });
-  _text(x + w / 2, y + 228, done ? LEVELS[LV].found : 'waiting for an answer', { size: 13, anchor: 'middle', col: LEAD });
+  _text(x + w / 2, y + 228, done ? LEVELS[V.level].found : 'waiting for an answer', { size: 13, anchor: 'middle', col: LEAD });
 }
 
 function draw(seed) {
@@ -77,7 +85,7 @@ function draw(seed) {
   flowArrow([[230, 1214], [230, 1178]], { w: 1.1, col: INK });
   _text(248, 1228, 'the bag is reported', { size: 14, col: LEAD });
   person(450, 1250, { shirt: PAL.sky, pants: PAL.bark, hair: 'short', arm: AT === 'found' ? 'wave' : 'down', look: -1, size: 0.8 });
-  group('id="bag"', () => { const [bx, by] = bagAt(AT === 'found' ? -1 : LV); suitcase(bx, by); });
+  group('id="bag"', () => { const [bx, by] = bagAt(AT === 'found' ? -1 : V.level); suitcase(bx, by); });
   let px = 620;
   for (const id of ['platform', 'office', 'manager', 'depot', 'found']) {
     const t = { platform: 'guard', office: 'office', manager: 'manager', depot: 'lost property', found: 'found' }[id], w = textW(t, 15) + 26, cx = px + w / 2;
@@ -86,73 +94,74 @@ function draw(seed) {
   }
   title('escalation', 'A lost bag at the station');
   subtitle('four levels, a clock on each');
-  status(AT === 'found' ? 'found' : LEVELS[LV].who, AT === 'found' ? LEVELS[LV].found : LEVELS[LV].within.replace('answers ', '') + ' to answer');
+  status(AT === 'found' ? 'found' : LEVELS[V.level].who, AT === 'found' ? LEVELS[V.level].found : LEVELS[V.level].within.replace('answers ', '') + ' to answer');
   footnote('Illustrative: made-up time limits at a made-up station.');
   finish();
 }
 
 function init(ctx) {
-  const redraw = () => { draw(25); ctx.state(AT); };
+  const redraw = () => { draw(25); ctx.state(AT, V); };
   const $ = id => document.getElementById(id);
   // the bag slides from where it was drawn to the spot for level j (-1: the resolved box)
   const carry = (j, then) => {
-    const [ax, ay] = bagAt(AT === 'found' ? -1 : LV), [bx, by] = bagAt(j), el = $('bag');
+    const [ax, ay] = bagAt(AT === 'found' ? -1 : V.level), [bx, by] = bagAt(j), el = $('bag');
     tween(ctx, 800, k => el.setAttribute('transform', `translate(${n1((bx - ax) * k)} ${n1((by - ay) * k - Math.sin(Math.PI * k) * 40)})`), then);
   };
-  const wait = then => {
-    const L = LEVELS[LV];
-    sweep(ctx, $('d' + LV), 0, L.lim, 1400);
-    tween(ctx, 1400, () => {}, () => carry(LV + 1, () => {
-      LV++; AT = LEVELS[LV].id; redraw(); ctx.hop($('c' + LV)); then();
+  const wait = (to, then) => {
+    const L = LEVELS[V.level];
+    sweep(ctx, $('d' + V.level), 0, L.lim, 1400);
+    tween(ctx, 1400, () => {}, () => carry(to.v.level, () => {
+      AT = to.at; V = to.v; redraw(); ctx.hop($('c' + V.level)); then();
     }));
   };
   // an answer takes a while too: the level's clock runs on (two whole days at
   // lost property), someone there calls out, then the bag goes to the box
   const TOOK = [6, 18, 70, 2 * 24 * 60];
-  const answer = then => {
-    const [x, y] = card(LV), ms = LV === 3 ? 1900 : 1100;
-    sweep(ctx, $('d' + LV), 0, TOOK[LV], ms);
+  const answer = (to, then) => {
+    const [x, y] = card(V.level), ms = V.level === 3 ? 1900 : 1100;
+    sweep(ctx, $('d' + V.level), 0, TOOK[V.level], ms);
     tween(ctx, ms, () => {}, () => {
-      const t = LV === 3 ? 'found it, two days on!' : 'found it!', w = textW(t, 16) + 28, bx = x - 30, by = y - 54;
+      const t = V.level === 3 ? 'found it, two days on!' : 'found it!', w = textW(t, 16) + 28, bx = x - 30, by = y - 54;
       $('art').insertAdjacentHTML('beforeend', `<g id="said"><path d="M${bx} ${by}h${w}v34h-${w - 46}l-10 12l-2-12h-${34}z" fill="#fffdf6" stroke="${INK}" stroke-width="1.3" stroke-linejoin="round"/><text class="it" x="${bx + w / 2}" y="${by + 23}" font-size="16" text-anchor="middle" fill="${INK}">${t}</text></g>`);
       const said = $('said');
       if (said.animate && !ctx.still) said.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
-      ctx.hop($('c' + LV));
-      tween(ctx, 650, () => {}, () => carry(-1, () => { AT = 'found'; redraw(); ctx.hop($('bag')); then(); }));
+      ctx.hop($('c' + V.level));
+      tween(ctx, 650, () => {}, () => carry(-1, () => { AT = to.at; V = to.v; redraw(); ctx.hop($('bag')); then(); }));
     });
   };
   const again = then => {
-    for (let i = 0; i < LV; i++) sweep(ctx, $('d' + i), LEVELS[i].lim, 0, 900);
-    carry(0, () => { LV = 0; AT = 'platform'; redraw(); then(); });
+    for (let i = 0; i < V.level; i++) sweep(ctx, $('d' + i), LEVELS[i].lim, 0, 900);
+    carry(0, () => { V = LOGIC.init; AT = 'platform'; redraw(); then(); });
   };
   ctx.button('wait', () => {
-    if (AT === 'found') return ctx.no('The bag is found. Nobody needs to wait.');
-    if (LV === 3) return ctx.no('Lost property is the top level. Nobody takes it after them.');
-    wait(() => ctx.say(`No answer in time. The ${LEVELS[LV].who} has it now: ${LEVELS[LV].within}.`));
+    const to = ctx.fire('wait', AT, V);
+    if (!to) return ctx.no(AT === 'found' ? 'The bag is found. Nobody needs to wait.' : 'Lost property is the top level. Nobody takes it after them.');
+    wait(to, () => ctx.say(`No answer in time. The ${LEVELS[V.level].who} has it now: ${LEVELS[V.level].within}.`));
   });
   ctx.button('they answer', () => {
-    if (AT === 'found') return ctx.no('The bag is already found.');
-    answer(() => ctx.say(`The ${LEVELS[LV].who} answers: the bag was ${LEVELS[LV].found}.`));
+    const to = ctx.fire('they answer', AT, V);
+    if (!to) return ctx.no('The bag is already found.');
+    answer(to, () => ctx.say(`The ${LEVELS[V.level].who} answers: the bag was ${LEVELS[V.level].found}.`));
   });
   ctx.button('a new bag is lost', () => {
-    if (AT !== 'found') return ctx.no('Find this bag first.');
+    if (!ctx.fire('a new bag is lost', AT, V)) return ctx.no('Find this bag first.');
     again(() => ctx.say('A new bag is lost. The platform guard has it first.'));
   });
   ctx.hint('Press Play all, or wait.');
   redraw();
 
-  const STORY = ['platform', 'office', 'manager', 'depot', 'found'];
+  const STORY = ctx.run(['wait', 'wait', 'wait', 'they answer']);
   let si = -1;
   return {
     goto(id, play) {
-      const j = STORY.indexOf(id), from = si;
+      const j = STORY.findIndex(s => s.at === id), from = si;
       si = j;
       if (play && j === 0 && from > 0) return again(() => ctx.say(NAMES[id] + '.'));
-      if (play && j > 0 && j === from + 1) return (id === 'found' ? answer : wait)(() => ctx.say(NAMES[id] + '.'));
-      AT = id; LV = id === 'found' ? 3 : LEVELS.findIndex(L => L.id === id);
+      if (play && j > 0 && j === from + 1) return (id === 'found' ? answer : wait)(STORY[j], () => ctx.say(NAMES[id] + '.'));
+      ({ at: AT, v: V } = STORY[j]);
       ctx.say(NAMES[id] + '.');
       redraw();
     },
-    story: STORY,
+    story: STORY.map(s => s.at),
   };
 }
