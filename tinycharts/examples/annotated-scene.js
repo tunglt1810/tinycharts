@@ -18,12 +18,21 @@ const SAY = {
   bear: 'One in the morning. A bear sniffs the bear box, and finds it locked.',
 };
 const SEED = 7;
-let AT = 'pitch', V = { fire: false, food: false, away: false };
-const canon = id => ({
-  fire: ['cooking', 'supper', 'stories'].includes(id),
-  food: ['cooking', 'supper', 'lake', 'stories', 'bedtime'].includes(id),
-  away: ['lake', 'night', 'bear'].includes(id),
-});
+// away: nobody awake at camp (down at the lake, or asleep)
+const LOGIC = {
+  init: { fire: false, food: false, away: false },
+  guard: { 'fire burns': v => v.fire, 'fire out': v => !v.fire, 'food out': v => v.food, 'food stowed': v => !v.food },
+  effect: {
+    'light the fire': v => ({ ...v, fire: true, food: true }),
+    'douse the fire': v => ({ ...v, fire: false }),
+    'walk to the lake': v => ({ ...v, away: true }),
+    'back to the fire': v => ({ ...v, away: false, fire: true }),
+    'stow the food': v => ({ ...v, food: false }),
+    'lights out': v => ({ ...v, away: true }),
+    sunrise: v => ({ ...v, away: false }),
+  },
+};
+let AT = 'pitch', V = LOGIC.init;
 const clock = h => { h = ((h % 24) + 24) % 24; return `${Math.floor(h)}:${String(Math.round(h % 1 * 60)).padStart(2, '0')}`; };
 const pin = (n, fn) => () => { _seed = n; fn(); };
 
@@ -118,7 +127,7 @@ function bearBox(open) {
   const [x, y] = BOX;
   cast(x, y, 44, 28, 30);
   box(x, y, 0, 44, 28, 30, { left: PAL.slate, top: '#a9b0ba', marks: false });
-  faceText('left', x + 22, y + 28, 12, 'BEAR BOX', { size: 9, cls: 'cap', col: '#fffdf6' });
+  faceText('left', x + 22, y + 28, 12, 'FOOD', { size: 9, cls: 'cap', col: '#fffdf6' });
   if (open) { const lid = [P(x, y, 30), P(x + 44, y, 30), P(x + 44, y - 6, 56), P(x, y - 6, 56)]; fill(lid, '#a9b0ba'); rim(lid, 1); }
   else { const [lx, ly] = P(x + 22, y + 28, 24); out.push(`<rect x="${n1(lx - 3)}" y="${n1(ly - 2)}" width="6" height="7" fill="${PAL.mustard}" stroke="${INK}" stroke-width=".8"/>`); }
 }
@@ -350,22 +359,10 @@ function draw(seed) {
 }
 
 // the next stop from a state, as the statechart has it
-function plan(at, v) {
-  switch (at) {
-    case 'pitch': return { to: 'cooking', v: { ...v, fire: true, food: true } };
-    case 'cooking': return { to: 'supper', v };
-    case 'supper': return v.fire ? { no: 'The fire is still burning. Douse it before everyone walks to the lake.' } : { to: 'lake', v: { ...v, away: true } };
-    case 'lake': return { to: 'stories', v: { ...v, away: false, fire: true }, say: SAY.stories };
-    case 'stories': return v.fire ? { no: 'The fire is still burning. Douse it before bed.' } : { to: 'bedtime', v };
-    case 'bedtime': return v.food ? { no: 'The food is still out. Put it in the bear box first.' } : { to: 'night', v: { ...v, away: true } };
-    case 'bear': return { to: 'night', v, say: 'The bear gives up on the locked box and goes back into the trees.' };
-    default: return { to: 'pitch', v: { ...v, away: false }, say: 'Sunrise. A new day: the tents come down, and go up at the next site.' };
-  }
-}
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(SEED); ctx.state(AT); };
+  const redraw = () => { draw(SEED); ctx.state(AT, V); };
   // everyone walks from their spot at one stop to their spot at the next; the tents are the spot of a camper who is in bed
   const walkTo = (from, to, then) => {
     const moves = CAMPERS.map((_, i) => [i, spotOf(from, i), spotOf(to, i) || doorOf(i)]).filter(m => m[1]);
@@ -382,7 +379,7 @@ function init(ctx) {
   };
   // a camper who was in a tent comes out of it
   const comeOut = (from, to) => CAMPERS.forEach((_, i) => { if (!spotOf(from, i) && spotOf(to, i)) arrive(ctx, $(`cam${i}`), doorOf(i), spotOf(to, i).slice(0, 2), { delay: i * 70 }); });
-  const go = (to, v, say) => {
+  const go = ({ at: to, v }, say) => {
     const from = AT;
     ctx.say(say || SAY[to]);
     const land = () => {
@@ -395,37 +392,47 @@ function init(ctx) {
   };
 
   const douse = () => {
-    if (!V.fire) return ctx.no(AT === 'pitch' ? 'There is no fire yet.' : 'The fire is out already.');
-    if (AT === 'cooking') return ctx.no('Supper is still on the fire. Douse it after supper.');
-    V.fire = false; crossfade(ctx, redraw);
+    const to = ctx.fire('douse the fire', AT, V);
+    if (!to) return ctx.no(AT === 'cooking' ? 'Supper is still on the fire. Douse it after supper.' : AT === 'pitch' ? 'There is no fire yet.' : 'The fire is out already.');
+    V = to.v; crossfade(ctx, redraw);
     ctx.say('A bucket of lake water, a stir, another bucket. Cold ash.');
   };
   const stow = () => {
-    if (!V.food) return ctx.no('The food is in the bear box already.');
-    if (AT !== 'bedtime') return ctx.no(AT === 'lake' ? 'Everyone is at the lake. The food goes in at bedtime.' : 'People are still eating. The food goes in at bedtime.');
-    V.food = false; crossfade(ctx, redraw); ctx.hop($('cam5'));
+    const to = ctx.fire('stow the food', AT, V);
+    if (!to) return ctx.no(!V.food ? 'The food is in the bear box already.' : AT === 'lake' ? 'Everyone is at the lake. The food goes in at bedtime.' : 'People are still eating. The food goes in at bedtime.');
+    V = to.v; crossfade(ctx, redraw); ctx.hop($('cam5'));
     ctx.say('The pot, the bread, the marshmallows, the cool box: all in. Lid latched.');
   };
+  const NEXT = {
+    pitch: 'light the fire', cooking: 'next step', supper: 'walk to the lake', lake: 'back to the fire', stories: 'to bed',
+    bedtime: 'lights out', night: 'sunrise', bear: 'the bear leaves',
+  };
+  const BACK = {
+    bear: 'The bear gives up on the locked box and goes back into the trees.',
+    night: 'Sunrise. A new day: the tents come down, and go up at the next site.',
+  };
   ctx.button('next step', () => {
-    const p = plan(AT, V);
-    if (p.no) return ctx.no(p.no);
-    go(p.to, p.v, p.say);
+    const to = ctx.fire(NEXT[AT], AT, V);
+    if (!to) return ctx.no({ supper: 'The fire is still burning. Douse it before everyone walks to the lake.', stories: 'The fire is still burning. Douse it before bed.', bedtime: 'The food is still out. Put it in the bear box first.' }[AT]);
+    go(to, BACK[AT]);
   });
   ctx.button('douse the fire', douse);
   ctx.button('stow the food', stow);
   ctx.button('a bear comes', () => {
     if (AT === 'bear') return ctx.no('The bear is here already.');
-    if (AT !== 'night') return ctx.no('Bears keep away while people are up. It comes in the night.');
-    go('bear', V);
+    const to = ctx.fire('a bear comes', AT, V);
+    if (!to) return ctx.no('Bears keep away while people are up. It comes in the night.');
+    go(to);
   });
   ctx.hint('Press Play all, or next step. Tap the fire or the bear box. Leave the fire burning and see.');
   redraw();
 
+  const STORY = ctx.run(['light the fire', 'next step', 'douse the fire', 'walk to the lake', 'back to the fire', 'douse the fire', 'to bed', 'stow the food', 'lights out', 'a bear comes']);
   return {
     goto(id, play) {
-      const v = canon(id);
-      if (play && id !== AT) go(id, v);
-      else { AT = id; V = v; ctx.say(SAY[id]); redraw(); }
+      const to = STORY.find(s => s.at === id);
+      if (play && id !== AT) go(to);
+      else { ({ at: AT, v: V } = to); ctx.say(SAY[id]); redraw(); }
     },
     tick(t) {
       document.querySelectorAll('#art .smoke').forEach((p, i) => rise(p, (t * 0.25 + i / 4) % 1, 40, -70, 0.6, 2.2));

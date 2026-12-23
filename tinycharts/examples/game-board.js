@@ -4,16 +4,34 @@ const ABOUT = 'what chance decides';
 const RUG = 8, T = 165;
 const IDS = ['home', 'gate', 'lane', 'bridge', 'pond', 'meadow', 'oak', 'hill', 'picnic'];
 const NAMES = ['home', 'the garden gate', 'the lane', 'the bridge', 'the duck pond', 'the meadow', 'the big oak', 'the kite hill', 'the picnic rug'];
+// faces 1-3 sun: walk that far; 4 cloud: one step; 5 wind: stay; 6 rain: shelter
 const STEPS = [1, 2, 3, 1, 0, 0];
 const FACES = ['sun · 1 step', 'sun · 2 steps', 'sun · 3 steps', 'cloud · 1 step', 'wind · stay', 'rain · shelter'];
 // the snake: row by row, back and forth
 const GRID = [[0, 0], [1, 0], [2, 0], [2, 1], [1, 1], [0, 1], [0, 2], [1, 2], [2, 2]];
 const SHELTER = [650, 210], DIE = [190, 1020];
-let V = { pos: 0, rain: false }, FACE = 0, ROLLS = [];
+const roll = face => v => {
+  if (face === 6) return { ...v, rain: true };
+  const to = v.pos + STEPS[face - 1];
+  return { ...v, pos: to > RUG ? v.pos : to };
+};
+const on = n => v => !v.rain && v.pos === n;
+const LOGIC = {
+  init: { pos: 0, rain: false },
+  guard: {
+    raining: v => v.rain, 'at the rug': on(RUG),
+    ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7].map(n => [`at ${n + 1}`, on(n)])),
+  },
+  effect: {
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6].map(f => [`roll a ${f}`, roll(f)])),
+    'the rain stops': v => ({ ...v, rain: false }),
+    'home again': () => LOGIC.init,
+  },
+};
+let AT = 'home', V = LOGIC.init, FACE = 0, ROLLS = [];
 
 const mid = n => [GRID[n][0] * T + T / 2, GRID[n][1] * T + T / 2];
 const tileQ = (n, z = 10) => { const [gx, gy] = GRID[n]; return [P(gx * T + 8, gy * T + 8, z), P(gx * T + T - 8, gy * T + 8, z), P(gx * T + T - 8, gy * T + T - 8, z), P(gx * T + 8, gy * T + T - 8, z)]; };
-const atNow = () => V.rain ? 'shelter' : IDS[V.pos];
 
 function flowerAt(x, y, col) {
   const [a, b] = [P(x, y, 10), P(x, y, 22)];
@@ -29,7 +47,7 @@ const SCENE = [
   (x, y) => { put(x + y - 70, 0, () => { const [sx, sy] = P(x, y, 11); shape(blob(sx, sy, 58, 26, 0.1), '#a9c4d6', { w: 1 }); }); put(x + y, 0, () => { bird(x - 20, y, 11, '#fffdf6'); bird(x + 16, y + 10, 11, PAL.mustard); }); put(x + y + 60, 0, () => who(x + 50, y + 46, { shirt: PAL.sage, pants: PAL.bark, hair: 'short', arm: 'out', look: -1, kid: true }, 10)); },
   (x, y) => { put(x + y, 0, () => { const c = [PAL.rose, PAL.lilac, PAL.mustard, '#fffdf6', PAL.brick]; for (let k = 0; k < 16; k++) flowerAt(x - 56 + (k * 37) % 112, y - 56 + (k * 53) % 112, c[k % 5]); }); },
   (x, y) => { put(x + y, 0, () => tree(x, y, 46, 10, PAL.leaf)); put(x + y + 50, 0, () => who(x + 40, y + 40, { shirt: PAL.lilac, pants: PAL.slate, hair: 'bun', arm: 'down', look: 1 }, 10)); },
-  (x, y) => { put(x + y - 10, 0, () => { const [sx, sy] = P(x, y, 10); shape(blob(sx, sy - 6, 54, 26, 0.05), '#b9d09c', { w: 1 }); }); put(x + y + 30, 0, () => who(x + 10, y + 10, { shirt: PAL.rose, pants: PAL.navy, hair: 'long', arm: 'up', look: 1, kid: true }, 18)); },
+  (x, y) => { put(x + y - 10, 0, () => { const [sx, sy] = P(x, y, 10); shape(blob(sx, sy - 6, 54, 26, 0.05), '#b9d09c', { w: 1 }); }); put(x + y + 30, 0, () => who(x + 42, y - 14, { shirt: PAL.rose, pants: PAL.navy, hair: 'long', arm: 'up', look: 1, kid: true }, 18)); },
   (x, y) => {
     put(x + y - 30, 0, () => { const q = [P(x - 44, y - 34, 11), P(x + 44, y - 34, 11), P(x + 44, y + 34, 11), P(x - 44, y + 34, 11)]; flat(q, '#f3ead8'); for (let k = 0; k < 4; k++) flat([P(x - 44 + k * 22, y - 34, 11.5), P(x - 33 + k * 22, y - 34, 11.5), P(x - 33 + k * 22, y + 34, 11.5), P(x - 44 + k * 22, y + 34, 11.5)], '#e7a598'); rim(q, 1); });
     put(x + y + 10, 0, () => box(x + 4, y - 10, 11, 26, 18, 16, { left: PAL.wood, top: PAL.tan, marks: false }));
@@ -94,7 +112,7 @@ function draw(seed) {
     out.push('</g>');
   });
   if (V.rain) {
-    for (const [dx, dy] of [[-120, -40], [60, -10], [-260, 60], [220, 70]]) shape(blob(700 + dx, 380 + dy, 60, 22), '#c3c9cf', { w: 1 });
+    for (const [dx, dy] of [[-120, -40], [130, -70], [-260, 60], [220, 70]]) shape(blob(700 + dx, 380 + dy, 60, 22), '#c3c9cf', { w: 1 });
     rule(Array.from({ length: 90 }, (_, k) => { const x = 330 + (k * 97) % 760, y = 420 + (k * 53) % 380; return [[x, y], [x - 6, y + 16]]; }), '#7f9bb8', 1);
   }
   group('id="walker"', () => { const [sx, sy] = V.rain ? P(SHELTER[0] + 10, SHELTER[1] + 20, -24) : P(...mid(V.pos), 10); person(sx, sy, { shirt: RED, pants: PAL.navy, hair: 'cap', arm: 'wave', look: 1, kid: true }); });
@@ -136,18 +154,19 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(24); ctx.state(atNow()); };
+  const redraw = () => { draw(24); ctx.state(AT, V); };
   const spot = v => v.rain ? P(SHELTER[0] + 10, SHELTER[1] + 20, -24) : P(...mid(v.pos), 10);
-  const move = (next, then = () => {}) => {
+  const move = (to, then = () => {}) => {
+    const next = to.v;
     let pts;
     if (next.rain || V.rain) pts = [spot(V), spot(next)];
     else { pts = []; for (let n = V.pos; n <= next.pos; n++) pts.push(P(...mid(n), 10)); }
-    const done = () => { V = next; then(); redraw(); };
+    const done = () => { AT = to.at; V = next; then(); redraw(); };
     if (pts.length < 2 || (pts[0][0] === pts[1][0] && pts[0][1] === pts[1][1])) { ctx.hop($('walker')); return done(); }
     hops(ctx, $('walker'), pts.map(p => at(...p)), { arc: 22, rest: 60, then: done });
   };
   // the die tumbles through a few faces and lands before anyone moves
-  const roll = (f, then) => {
+  const tumble = (f, then) => {
     let shown = -1;
     tween(ctx, 1100, k => {
       const n = Math.min(6, Math.floor(k * 7));
@@ -156,52 +175,51 @@ function init(ctx) {
       if (d) d.setAttribute('transform', `translate(0 ${n1(-70 * Math.sin(Math.PI * k))}) rotate(${n1(Math.sin(k * 5 * Math.PI) * 14 * (1 - k))} ${DIE[0]} ${DIE[1]})`);
     }, () => { FACE = f; redraw(); then(); });
   };
-  const rollFace = f => roll(f, () => act(f));
   const act = f => {
+    const to = ctx.fire(`roll a ${f}`, AT, V);
     ROLLS.push(f);
-    if (f === 6) { ctx.say('Rain! Everyone runs to the bandstand.'); return move({ ...V, rain: true }); }
-    const to = V.pos + STEPS[f - 1];
-    if (STEPS[f - 1] === 0) { ctx.say('Wind. Hold on to your hat, and stay put.'); return move(V); }
-    if (to > RUG) { ctx.say(`Sun, ${STEPS[f - 1]}: too far past the rug. Stay put.`); return move(V); }
-    ctx.say(`${FACES[f - 1].split(' · ')[0] === 'sun' ? 'Sun' : 'Cloud'}: on to ${NAMES[to]}.`);
-    move({ ...V, pos: to }, () => { if (to === RUG) ctx.say('The rug! Open the basket.'); });
+    if (f === 6) { ctx.say('Rain! Everyone runs to the bandstand.'); return move(to); }
+    if (f === 5) { ctx.say('Wind. Hold on to your hat, and stay put.'); return move(to); }
+    if (to.v.pos === V.pos) { ctx.say(`Sun, ${STEPS[f - 1]}: too far past the rug. Stay put.`); return move(to); }
+    ctx.say(`${FACES[f - 1].split(' · ')[0] === 'sun' ? 'Sun' : 'Cloud'}: on to ${NAMES[to.v.pos]}.`);
+    move(to, () => { if (to.at === 'picnic') ctx.say('The rug! Open the basket.'); });
   };
   ctx.button('roll the die', () => {
-    if (V.rain) return ctx.no('It is raining. Wait in the bandstand.');
-    if (V.pos === RUG) return ctx.no('Lunch first. Then home again.');
-    rollFace(1 + Math.floor(Math.random() * 6));
+    if (!ctx.fire('roll a 1', AT, V)) return ctx.no(V.rain ? 'It is raining. Wait in the bandstand.' : 'Lunch first. Then home again.');
+    const f = 1 + Math.floor(Math.random() * 6);
+    tumble(f, () => act(f));
   });
   ctx.button('the rain stops', () => {
-    if (!V.rain) return ctx.no('It is not raining.');
+    const to = ctx.fire('the rain stops', AT, V);
+    if (!to) return ctx.no('It is not raining.');
     ctx.say(`The sun is back. Out to ${NAMES[V.pos]}.`);
-    move({ ...V, rain: false });
+    move(to);
   });
   ctx.button('home again', () => {
-    if (V.pos !== RUG || V.rain) return ctx.no('Not before the picnic.');
+    const to = ctx.fire('home again', AT, V);
+    if (!to) return ctx.no('Not before the picnic.');
     ctx.say('Basket empty. Home again.');
     FACE = 0; ROLLS = [];
-    V = { pos: 0, rain: false }; redraw();
+    AT = to.at; V = to.v; redraw();
   });
   ctx.hint('Press Play all, or roll the die.');
   redraw();
 
-  // [state, pos, rain, face]
-  const STORY = [['home', 0, false, 0], ['gate', 1, false, 1], ['lane', 2, false, 1], ['shelter', 2, true, 6], ['lane', 2, false, 0], ['bridge', 3, false, 1], ['bridge', 3, false, 5],
-    ['pond', 4, false, 1], ['meadow', 5, false, 4], ['oak', 6, false, 1], ['oak', 6, false, 3], ['hill', 7, false, 1], ['picnic', 8, false, 1], ['home', 0, false, 0]];
+  // the face of the die at each stop of the story; 0 is no roll
+  const CAST = [0, 1, 1, 6, 0, 1, 5, 1, 4, 1, 3, 1, 1, 0];
+  const STORY = ctx.run([...CAST.slice(1, -1).map(f => (f ? `roll a ${f}` : 'the rain stops')), 'home again']);
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const [, pos, rain, face] = STORY[j];
-      const rolls = STORY.slice(1, j + 1).map(s => s[3]).filter(Boolean);
-      const last = STORY.slice(0, j + 1).map(s => s[3]).filter(Boolean).at(-1) || 0;
+      const face = CAST[j], rolls = CAST.slice(0, j + 1).filter(Boolean), last = rolls.at(-1) || 0;
       const set = () => { FACE = j && id !== 'home' ? last : 0; ROLLS = id === 'home' ? [] : rolls; };
       ctx.say(face ? `Rolled ${FACES[face - 1]}.` : id === 'home' ? 'At home, basket packed.' : 'The rain stops.');
-      if (play && j > 0 && id !== 'home') { if (face) roll(face, () => move({ pos, rain }, set)); else move({ pos, rain }, set); }
-      else { V = { pos, rain }; set(); redraw(); }
+      if (play && j > 0 && id !== 'home') { if (face) tumble(face, () => move(STORY[j], set)); else move(STORY[j], set); }
+      else { ({ at: AT, v: V } = STORY[j]); set(); redraw(); }
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

@@ -1,14 +1,25 @@
 // A packet of bean seeds, stage by stage to the picking. Each stage box is
 // as wide as the plants still in it; what drops out goes to the compost.
 const ABOUT = 'how many make it through each stage';
+// LOSS: plants lost on the way out of each stage
 const SEEDS = 40, LOSS = [0, 6, 6, 2, 2, 0];
 const STAGES = ['packet', 'sown', 'sprouted', 'planted', 'flowered', 'podded'];
 const NAMES = { packet: 'in the packet', sown: 'sown', sprouted: 'sprouted', planted: 'planted out', flowered: 'flowered', podded: 'in pod', harvest: 'picked', bare: 'nothing left to pick' };
 const NOTES = { sown: 'one seed a cell', sprouted: 'six never came up', planted: 'six too weak to move', flowered: 'two blown over', podded: 'two never set pods' };
 const CXF = 880, BH = 84;
 const rowY = i => 380 + (i - 1) * 134;
-let AT = 'packet';
-let V = { s: 0, n: SEEDS, lost: 0 }, COUNT = [SEEDS], SLUGS = 0, EATEN = 0;
+const LOGIC = {
+  init: { s: 0, n: SEEDS, lost: 0 },
+  guard: { 'plants in the bed': v => v.n > 0, 'some plants left': v => v.n > 0 },
+  effect: {
+    'next stage': v => { const d = Math.min(v.n, LOSS[v.s]); return { ...v, s: v.s + 1, n: v.n - d, lost: v.lost + d }; },
+    'slugs in the night': v => { const d = Math.min(v.n, 8); return { ...v, n: v.n - d, lost: v.lost + d }; },
+    'sow again': () => LOGIC.init,
+  },
+};
+// count: the plants in each stage so far; slugs, eaten: nights of slugs, and what they took
+const FRESH = { ...LOGIC.init, count: [SEEDS], slugs: 0, eaten: 0 };
+let AT = 'packet', V = FRESH;
 
 const boxW = n => 150 + n * 9;
 
@@ -50,20 +61,20 @@ function draw(seed) {
   OX = 700; OY = 0;
   // the trapezoids between the boxes
   for (let i = 1; i < 5; i++) {
-    const a = boxW(COUNT[i] ?? SEEDS - LOSS.slice(0, i + 1).reduce((x, y) => x + y, 0)), b = boxW(COUNT[i + 1] ?? SEEDS - LOSS.slice(0, i + 2).reduce((x, y) => x + y, 0));
+    const a = boxW(V.count[i] ?? SEEDS - LOSS.slice(0, i + 1).reduce((x, y) => x + y, 0)), b = boxW(V.count[i + 1] ?? SEEDS - LOSS.slice(0, i + 2).reduce((x, y) => x + y, 0));
     const y0 = rowY(i) + BH, y1 = rowY(i + 1);
     const col = ['', '#e3ead8', '#dfe8e6', '#efe6d0', '#efdcd6'][i];
     fill([[CXF - a / 2, y0], [CXF + a / 2, y0], [CXF + b / 2, y1], [CXF - b / 2, y1]], col, { amp: 0.3 });
   }
   // the stage boxes, the pictures, and the leaks to the compost
   for (let i = 1; i <= 5; i++) {
-    const id = STAGES[i], reached = V.s >= i, n = COUNT[i];
+    const id = STAGES[i], reached = V.s >= i, n = V.count[i];
     const w = boxW(reached ? n : SEEDS - LOSS.slice(0, i + 1).reduce((x, y) => x + y, 0)), y = rowY(i);
     group(`data-state="${id}"`, () => {
       out.push(`<rect x="${n1(CXF - w / 2)}" y="${y}" width="${n1(w)}" height="${BH}" fill="${reached ? '#fffdf6' : PAPER}" stroke="${INK}" stroke-width="1.1" stroke-dasharray="5 4"/>`);
       _text(CXF, y + 32, NAMES[id], { size: 18, anchor: 'middle' });
       _text(CXF, y + 58, reached ? `${n} plants` : '·', { size: reached ? 17 : 22, anchor: 'middle', col: reached ? INK : LEAD });
-      if (reached && NOTES[id]) _text(CXF, y + 76, NOTES[id] + (i === 3 && EATEN ? ` · ${EATEN} to slugs` : ''), { size: 12, anchor: 'middle', col: LEAD });
+      if (reached && NOTES[id]) _text(CXF, y + 76, i === 3 && V.eaten ? `${V.eaten} to slugs` : NOTES[id], { size: 12, anchor: 'middle', col: LEAD });
       out.push('<g class="on">');
       litRing([[CXF - w / 2 - 5, y - 5], [CXF + w / 2 + 5, y - 5], [CXF + w / 2 + 5, y + BH + 5], [CXF - w / 2 - 5, y + BH + 5]]);
       nowTag(CXF + w / 2 - 14, y - 9);
@@ -72,15 +83,15 @@ function draw(seed) {
     // a little picture of the stage, on the left
     OX = 240 + (i % 2) * 70; OY = y + 50;
     PICS[i]();
-    if (SLUGS && i >= 3 && i <= V.s) for (let k = 0; k < Math.min(SLUGS, 3); k++) { const [sx, sy] = P(-40 + k * 34, 30, 20); slug(sx, sy + 6); }
+    if (V.slugs && i >= 3 && i <= V.s) for (let k = 0; k < Math.min(V.slugs, 3); k++) { const [sx, sy] = P(-40 + k * 34, 30, 20); slug(sx, sy + 6); }
     OX = 700; OY = 0;
     out.push(`<path d="M${400 + (i % 2) * 70} ${y + 42}H${n1(CXF - w / 2 - 8)}" stroke="${MUTE}" stroke-width=".9" stroke-dasharray="2 5" fill="none"/>`);
   }
   // brackets
   for (const [name, a, b] of [['UNDER GLASS', 1, 2], ['IN THE BED', 3, 5]]) {
-    const y0 = rowY(a), y1 = rowY(b) + BH;
+    const y0 = rowY(a), y1 = rowY(b) + BH, ym = (y0 + rowY(a + 1) + BH) / 2;
     out.push(`<path d="M492 ${y0}h-8V${y1}h8" fill="none" stroke="${INK}" stroke-width="1"/>`);
-    _text(470, (y0 + y1) / 2, name, { size: 13, cls: 'cap', col: LEAD, anchor: 'middle', extra: `transform="rotate(-90 470 ${(y0 + y1) / 2})"` });
+    _text(470, ym, name, { size: 13, cls: 'cap', col: LEAD, anchor: 'middle', extra: `transform="rotate(-90 470 ${ym})"` });
   }
   // the packet at the top
   group('data-state="packet"', () => {
@@ -131,17 +142,17 @@ function draw(seed) {
   let top = 0;
   for (let i = 1; i < 5; i++) {
     // the slugs' share leaves from the planted box itself, not with the six too weak
-    const lost = V.s > i ? COUNT[i] - COUNT[i + 1] - (i === 2 ? EATEN : 0) : 0;
+    const lost = V.s > i ? V.count[i] - V.count[i + 1] - (i === 2 ? V.eaten : 0) : 0;
     if (lost <= 0) continue;
-    const ym = (rowY(i) + BH + rowY(i + 1)) / 2, sx = CXF + (boxW(COUNT[i]) + boxW(COUNT[i + 1])) / 4 + 6;
+    const ym = (rowY(i) + BH + rowY(i + 1)) / 2, sx = CXF + (boxW(V.count[i]) + boxW(V.count[i + 1])) / 4 + 6;
     flowArrow([[sx, ym], [1156, ym]], { dashed: true, w: 1.4 });
     _text(1172, ym + 5, `−${lost}`, { size: 15, col: RED });
     top = top || ym;
   }
-  if (EATEN && V.s >= 3) {
+  if (V.eaten && V.s >= 3) {
     const ym = rowY(3) + BH / 2;
-    flowArrow([[CXF + boxW(COUNT[3]) / 2 + 6, ym], [1156, ym]], { dashed: true, w: 1.4 });
-    _text(1172, ym + 5, `−${EATEN} slugs`, { size: 15, col: RED });
+    flowArrow([[CXF + boxW(V.count[3]) / 2 + 6, ym], [1156, ym]], { dashed: true, w: 1.4 });
+    _text(1172, ym + 5, `−${V.eaten} slugs`, { size: 15, col: RED });
     top = Math.min(top || ym, ym);
   }
   if (top) out.push(`<path d="M1160 ${n1(top)}V934" stroke="${RED}" stroke-width="1.4" stroke-dasharray="6 5" fill="none"/>`);
@@ -164,57 +175,52 @@ function seedAt(id) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(20); ctx.state(AT); };
-  const go = (to, change) => {
-    const A = seedAt(AT), B = seedAt(to);
-    hops(ctx, $('seed'), [at(...A), at(...B)], { arc: 24, rest: 0, then: () => { change(); AT = to; redraw(); } });
+  const redraw = () => { draw(20); ctx.state(AT, V); };
+  // the data the picture needs beside the statechart's
+  const grow = (event, { at, v }, old = V) => ({ at, v: event === 'sow again' ? FRESH
+    : { ...old, ...v, count: Object.assign([...old.count], { [v.s]: v.n }), ...(event === 'slugs in the night' ? { slugs: old.slugs + 1, eaten: old.eaten + old.n - v.n } : {}) } });
+  const go = to => {
+    const A = seedAt(AT), B = seedAt(to.at);
+    hops(ctx, $('seed'), [at(...A), at(...B)], { arc: 24, rest: 0, then: () => { ({ at: AT, v: V } = to); redraw(); } });
   };
   ctx.button('next stage', () => {
-    if (AT === 'harvest' || AT === 'bare') return ctx.no('The year is over. Sow again.');
-    if (V.s === 5) {
-      if (V.n > 0) { ctx.say(`Picking time: ${V.n} plants.`); return go('harvest', () => {}); }
-      ctx.say('Nothing left to pick.'); return go('bare', () => {});
-    }
-    const d = Math.min(V.n, LOSS[V.s]), to = STAGES[V.s + 1];
-    ctx.say(d ? `${NAMES[to][0].toUpperCase() + NAMES[to].slice(1)}: ${d} drop out.` : `${NAMES[to][0].toUpperCase() + NAMES[to].slice(1)}.`);
-    go(to, () => { V = { s: V.s + 1, n: V.n - d, lost: V.lost + d }; COUNT[V.s] = V.n; });
+    const to = ctx.fire('next stage', AT, V);
+    if (!to) return ctx.no('The year is over. Sow again.');
+    const d = V.n - to.v.n, name = NAMES[to.at][0].toUpperCase() + NAMES[to.at].slice(1);
+    ctx.say(to.at === 'harvest' ? `Picking time: ${V.n} plants.` : to.at === 'bare' ? 'Nothing left to pick.' : d ? `${name}: ${d} drop out.` : `${name}.`);
+    go(grow('next stage', to));
   });
   ctx.button('slugs in the night', () => {
-    if (V.s < 3 || AT === 'harvest' || AT === 'bare') return ctx.no('The slugs reach only the plants in the bed.');
-    if (!V.n) return ctx.no('Nothing left for the slugs.');
-    const d = Math.min(V.n, 8);
-    V = { ...V, n: V.n - d, lost: V.lost + d }; COUNT[V.s] = V.n; SLUGS++; EATEN += d;
+    const to = ctx.fire('slugs in the night', AT, V);
+    if (!to) return ctx.no(['planted', 'flowered', 'podded'].includes(AT) ? 'Nothing left for the slugs.' : 'The slugs reach only the plants in the bed.');
+    const d = V.n - to.v.n;
+    ({ v: V } = grow('slugs in the night', to));
     crossfade(ctx, redraw); ctx.say(`Slugs in the night: ${d} plants eaten.`);
   });
   ctx.button('sow again', () => {
-    if (AT !== 'harvest' && AT !== 'bare') return ctx.no('Wait for the end of the year.');
-    V = { s: 0, n: SEEDS, lost: 0 }; COUNT = [SEEDS]; SLUGS = 0; EATEN = 0; AT = 'packet'; redraw(); ctx.say('A new packet. Forty seeds.');
+    const to = ctx.fire('sow again', AT, V);
+    if (!to) return ctx.no('Wait for the end of the year.');
+    ({ at: AT, v: V } = grow('sow again', to)); redraw(); ctx.say('A new packet. Forty seeds.');
   });
   ctx.hint('Press Play all, or next stage. Let the slugs in to see the funnel narrow.');
   redraw();
 
-  // [state, stage, slug nights]: a good year, then a year the slugs take it all
-  const STORY = [['packet', 0, 0], ['sown', 1, 0], ['sprouted', 2, 0], ['planted', 3, 0], ['planted', 3, 1], ['flowered', 4, 1], ['podded', 5, 1], ['harvest', 5, 1],
-    ['packet', 0, 0], ['sown', 1, 0], ['sprouted', 2, 0], ['planted', 3, 0], ['planted', 3, 1], ['planted', 3, 2], ['planted', 3, 3], ['planted', 3, 4],
-    ['flowered', 4, 4], ['podded', 5, 4], ['bare', 5, 4], ['packet', 0, 0]];
-  const replay = (s, slugs) => {
-    let v = { s: 0, n: SEEDS, lost: 0 }, eaten = 0; const c = [SEEDS];
-    for (let k = 0; k < s; k++) { const d = Math.min(v.n, LOSS[k]); v = { s: k + 1, n: v.n - d, lost: v.lost + d }; c[k + 1] = v.n; if (k + 1 === 3 && slugs) for (let j = 0; j < slugs; j++) { const e = Math.min(v.n, 8); v = { ...v, n: v.n - e, lost: v.lost + e }; c[3] = v.n; eaten += e; } }
-    return { v, c, eaten };
-  };
+  // a good year, then a year the slugs take it all
+  const n = 'next stage', slugs = 'slugs in the night', EVENTS = [n, n, n, slugs, n, n, n, 'sow again', n, n, n, slugs, slugs, slugs, slugs, n, n, n, 'sow again'];
+  const STORY = [{ at: 'packet', v: FRESH }];
+  ctx.run(EVENTS).slice(1).forEach((s, k) => STORY.push(grow(EVENTS[k], s, STORY[k].v)));
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const { v, c, eaten } = replay(STORY[j][1], STORY[j][2]);
-      const set = () => { V = v; COUNT = c; SLUGS = STORY[j][2]; EATEN = eaten; };
+      const to = STORY[j], { v } = to;
       ctx.say(NAMES[id] + (V.n !== v.n ? `: ${v.n} plants.` : '.'));
-      if (play && id !== AT && id !== 'packet') go(id, set);
-      else if (play) { set(); AT = id; crossfade(ctx, redraw); }
-      else { set(); AT = id; redraw(); }
+      if (play && id !== AT && id !== 'packet') go(to);
+      else if (play) { ({ at: AT, v: V } = to); crossfade(ctx, redraw); }
+      else { ({ at: AT, v: V } = to); redraw(); }
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

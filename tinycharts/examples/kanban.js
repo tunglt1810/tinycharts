@@ -12,14 +12,29 @@ const ORDERS = [
 const LANES = [['SUITS', 0, 1], ['MENDING', 2, 3]];
 const STATES = [['open', 'four orders in'], ['working', 'at work'], ['held', 'held up at the fitting'], ['ready', 'all ready']];
 const CX0 = 136, CW = 197, RY0 = 650, RH = 150, CARD = [178, 134];
-let AT = 'open';
-let V = { pos: [0, 0, 0, 0], tried: false };
-
 const count = (pos, c) => pos.filter(p => p === c).length;
 const canGo = (v, i) => v.pos[i] < 5 && count(v.pos, v.pos[i] + 1) < LIMIT[v.pos[i] + 1] && (v.pos[i] !== 4 || v.tried);
 const mover = v => [0, 1, 2, 3].filter(i => canGo(v, i)).sort((a, b) => v.pos[b] - v.pos[a] || a - b)[0];
 const allReady = v => v.pos.every(p => p === 5);
-const after = v => allReady(v) ? 'ready' : mover(v) === undefined ? 'held' : 'working';
+const LOGIC = {
+  init: { pos: [0, 0, 0, 0], tried: false },
+  guard: {
+    'all ready': allReady,
+    'nothing can move': v => !allReady(v) && mover(v) === undefined,
+    'an order is at the fitting': v => v.pos.includes(4),
+  },
+  effect: {
+    'move an order': v => {
+      const i = mover(v);
+      if (i === undefined) return v;
+      const pos = v.pos.slice(); pos[i]++;
+      return { pos, tried: pos[i] >= 4 ? false : v.tried };
+    },
+    'the customer comes in': v => ({ ...v, tried: true }),
+    'a new week': () => LOGIC.init,
+  },
+};
+let AT = 'open', V = LOGIC.init;
 
 const colX = c => CX0 + c * CW;
 const rowY = r => RY0 + r * RH + (r >= 2 ? 14 : 0);
@@ -186,7 +201,7 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(17); ctx.state(AT); };
+  const redraw = () => { draw(17); ctx.state(AT, V); };
   const centre = (i, c, pos) => { const [x, y] = slot(i, c, pos); return at(x + CARD[0] / 2, y + CARD[1] / 2); };
   const move = (next, then = () => {}) => {
     const i = [0, 1, 2, 3].find(k => next.pos[k] !== V.pos[k]);
@@ -199,47 +214,43 @@ function init(ctx) {
     }
     glide(ctx, $('card' + i), centre(i, V.pos[i], V.pos), centre(i, next.pos[i], next.pos), { arc: 26, ms: 1200, then: () => { V = next; then(); redraw(); } });
   };
-  const step = v => { const i = mover(v); const pos = v.pos.slice(); pos[i]++; return { i, v: { pos, tried: pos[i] >= 4 ? false : v.tried } }; };
 
   ctx.button('move an order', () => {
-    if (AT === 'ready') return ctx.no('Every order is ready. Start a new week.');
-    if (AT === 'held') return ctx.no('Nothing can move: the fitting room waits for its customer.');
-    const { i, v } = step(V);
-    ctx.say(`The ${ORDERS[i].name} goes to ${COLS[v.pos[i]].toLowerCase()}.`);
-    move(v, () => { AT = after(v); if (AT === 'held') ctx.say('Held up. Every bench is full, and the fitting room waits.'); });
+    const to = ctx.fire('move an order', AT, V), i = mover(V);
+    if (!to) return ctx.no(AT === 'ready' ? 'Every order is ready. Start a new week.' : 'Nothing can move: the fitting room waits for its customer.');
+    ctx.say(`The ${ORDERS[i].name} goes to ${COLS[to.v.pos[i]].toLowerCase()}.`);
+    move(to.v, () => { AT = to.at; if (AT === 'held') ctx.say('Held up. Every bench is full, and the fitting room waits.'); });
   });
   ctx.button('the customer comes in', () => {
-    const fit = V.pos.findIndex(p => p === 4);
-    if (fit < 0) return ctx.no('Nobody is in the fitting room to try on.');
+    const to = ctx.fire('the customer comes in', AT, V), fit = V.pos.indexOf(4);
+    if (!to) return ctx.no('Nobody is in the fitting room to try on.');
     if (V.tried) return ctx.no('They tried it on already.');
-    V.tried = true; AT = 'working'; redraw();
+    AT = to.at; V = to.v; redraw();
     ctx.say(`${ORDERS[fit].who.replace('for ', '')} tries on the ${ORDERS[fit].name}. It fits.`);
   });
   ctx.button('a new week', () => {
-    if (AT !== 'ready') return ctx.no('Finish this week’s orders first.');
-    V = { pos: [0, 0, 0, 0], tried: false }; AT = 'open'; redraw(); ctx.say('A new week. Four new orders on the pad.');
+    const to = ctx.fire('a new week', AT, V);
+    if (!to) return ctx.no('Finish this week’s orders first.');
+    AT = to.at; V = to.v; redraw(); ctx.say('A new week. Four new orders on the pad.');
   });
   ctx.hint('Press Play all, or move an order. Watch the fitting room.');
   redraw();
 
-  // the whole week, worked out with the same rules as the buttons
-  const STORY = [['open', { pos: [0, 0, 0, 0], tried: false }]];
-  for (let v = STORY[0][1]; !allReady(v);) {
-    v = after(v) === 'held' ? { ...v, tried: true } : step(v).v;
-    STORY.push([STORY.at(-1)[0] === 'held' ? 'working' : after(v), v]);
-  }
-  STORY.push(['open', { pos: [0, 0, 0, 0], tried: false }]);
+  // the whole week: the customer comes in each time the shop is held up
+  const STORY = ctx.run([]);
+  for (let s = STORY[0]; s.at !== 'ready'; STORY.push(s)) s = ctx.fire(s.at === 'held' ? 'the customer comes in' : 'move an order', s.at, s.v);
+  STORY.push(STORY[0]);
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const next = STORY[j][1];
+      const next = STORY[j].v;
       if (play && id !== 'open') move(next, () => { AT = id; });
       else { V = next; AT = id; redraw(); }
       ctx.say({ open: 'Four orders on the pad.', working: 'At work.', held: 'Held up: the fitting room waits for a customer.', ready: 'All four ready on the rail.' }[id]);
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

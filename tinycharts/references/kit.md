@@ -65,17 +65,19 @@ The kit is plain script files that share one scope. The build loads them in this
 
 ## text
 
-All lettering on a sheet is English.
+All lettering on a sheet is English, unless the user asks for Vietnamese. The build then puts the buttons, the logic panel and the "now" tag in Vietnamese too.
 
 - `title(kicker, big, x)`: the small kicker line and the big serif title.
 - `subtitle(str, x)`: the line under the title.
 - `status(big, small)`: the big status line at the top right, and its note. The page updates `#statusBig` and `#statusSmall`.
 - `label(tx, ty, title, note, to, side)`: a margin label with a leader line to world point `to`. `side` is 'start' (left margin) or 'end' (right margin).
-- `tag(x, y, w, text)`: a small card with a red dot.
+- `tag(x, y, w, text)`: a small card with a red dot. A long text gets smaller to stay on the card.
 - `pill(sx, sy, text, {lit})`: a state pill. Draw the lit copy inside the state's `.on` group.
-- `faceText(face, x, y, z, s, {size, col, cls, anchor, scale})`: lettering flat on a face. `floorText(x, y, z, s, o)`: on the floor.
+- `faceText(face, x, y, z, s, {size, col, cls, anchor, scale, fit})`: lettering flat on a face. `floorText(x, y, z, s, o)`: on the floor.
 - `footnote(str, maxW)`: the source line at the foot. Write "Illustrative: …" when a number has no source.
-- `textW(str, size, cls)`: the width of a text, to lay labels out.
+- `_text(x, y, s, {size, col, cls, anchor, fit})`: a line of lettering at a sheet point.
+- `fit`, in `_text`, `faceText` and `floorText`: the largest width of the text. For text on a sign, a wall, a card or a room, pass the width of that surface minus a small margin. For `faceText`, the width is in world units along the face. A text that is too wide gets a smaller size, but not less than 8. If it is still too wide, make the surface larger or the text shorter. `fit` is for the classes `it` and `cap`.
+- `textW(str, size, cls)`: the approximate width of a text, to lay labels out.
 
 ## marks
 
@@ -88,6 +90,23 @@ All lettering on a sheet is English.
 - `nowTag(sx, sy)`: the red "now" tag. Put it in the state's `.on` group.
 - `litRing(pts)`: a red ring round a lit thing.
 - `legend(items, sx, sy)`: a small key of colours and names.
+
+## flow
+
+A flow lays itself out from the statechart. `CHART` is the statechart of the sheet, from its `.mmd`.
+
+- `flowOf(CHART, {boards, does, words, spine, top, step})`: the places of all steps and arrows. It draws nothing. Call it one time, at the top level: `const F = flowOf(CHART, …); const SIZE = F.size;`.
+  - The main way runs down the middle. It follows the first arrow of each state in the `.mmd`, so write the arrow of the good result first. `spine` gives another list of states.
+  - Each other state stands beside the step that leads to it. The ways back are dashed.
+  - `boards`: `{key: {name, note, tint, side}}`, one board for each service, half of them on each side. `side` is `'L'` or `'R'`. Without `boards`, the sheet has only the steps.
+  - `does`: `{state: board}`, the board of the service that does each step.
+  - `words`: `{'from>to': '…'}`, other words for one arrow. The default is the event and the guard.
+  - The result has `at` (the top centre of each tag), `label`, `arrows`, `boards`, `size` and `token(id)`.
+- `drawFlow(F, {now, trail, scene, pill, bus, mail})`: draw the flow in state `now`. It marks each state with `data-state`.
+  - `scene`: `{board: () => …}`, the picture of each board, round the world point (0, 0, 0) on a ground 220 × 140. Each board must have one.
+  - `pill`: `board => text`, the state of the service. `bus`: the words on the wire. `mail`: the colour of the envelope.
+  - `trail`: the points that `flowWalk` gave.
+- `flowWalk(ctx, F, from, to, then, via)`: move the token, then the envelope. `then(pts)` runs at the end. `via` lists the boards that the envelope passes.
 
 ## logo
 

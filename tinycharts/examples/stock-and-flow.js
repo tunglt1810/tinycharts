@@ -4,9 +4,18 @@ const ABOUT = 'what fills it, and what drains it';
 const MAX = 160, STEP = 40;
 const BX = [560, 820], BY = [404, 644], PXL = (BY[1] - BY[0]) / MAX;
 const NAMES = { empty: 'empty', part: 'partly full', full: 'full to the overflow' };
-let AT = 'empty', L = 0, SPILT = 0, LAST = '', FLOWING = false;
+// litres: the overflow hole sits at MAX; the tap and the plug move STEP a turn
+const LOGIC = {
+  init: { level: 0 },
+  guard: { 'bath is empty': v => v.level === 0, 'at the overflow': v => v.level === MAX },
+  effect: {
+    'turn the tap': v => ({ level: Math.min(v.level + STEP, MAX) }),
+    'pull the plug': v => ({ level: v.level - STEP }),
+  },
+};
+// L: the level drawn, which moves to V.level
+let AT = 'empty', V = LOGIC.init, L = 0, SPILT = 0, LAST = '', FLOWING = false;
 
-const stateOf = l => l === 0 ? 'empty' : l === MAX ? 'full' : 'part';
 
 function cloudAt(cx, cy, label) {
   shape(blob(cx, cy, 46, 26, 0.18, 9), '#e7eaee', { w: 1.1 });
@@ -145,12 +154,13 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(21); ctx.state(AT); };
+  const redraw = () => { draw(21); ctx.state(AT, V); };
   const TAP = [[150, 360], [420, 360], [690, 360], [690, BY[0] + 10]];
   const WAY = { tap: TAP, spill: [...TAP, [BX[1], BY[0] + 6], [1120, BY[0] + 6]], plug: [[150, 360], [(BX[0] + BX[1]) / 2, BY[1] - 20], [BX[1], BY[1] - 6], [960, BY[1] - 6], [1120, BY[1] - 6]] };
   // the pipe runs and the drop rides it; then the level rises or falls to its
   // new mark, redrawn at most 30 times a second
-  const flow = (kind, to, spilt, then = () => {}) => {
+  const flow = (kind, next, spilt) => {
+    const to = next.v.level;
     LAST = kind; FLOWING = true; redraw();
     walk(ctx, $('drop'), WAY[kind].map(p => [...at(...p), 0]), { bob: 0, ms: 1300, then: () => {
       const from = L; let last = 0;
@@ -161,39 +171,40 @@ function init(ctx) {
         // ctx.state also rewrites the URL, too often for a browser at this rate
         last = now; L = from + (to - from) * k; draw(21);
         document.querySelectorAll('#art [data-state]').forEach(el => el.classList.toggle('lit', el.dataset.state === AT));
-      }, () => { L = to; SPILT = spilt; FLOWING = false; AT = stateOf(L); redraw(); then(); });
+      }, () => { ({ at: AT, v: V } = next); L = to; SPILT = spilt; FLOWING = false; redraw(); });
     } });
   };
   ctx.button('turn the tap', () => {
-    const full = L === MAX;
+    const full = AT === 'full';
     ctx.say(full ? `Full already: ${STEP} L run out of the overflow.` : `The tap runs: +${STEP} L.`);
-    flow(full ? 'spill' : 'tap', Math.min(L + STEP, MAX), SPILT + (full ? STEP : 0));
+    flow(full ? 'spill' : 'tap', ctx.fire('turn the tap', AT, V), SPILT + (full ? STEP : 0));
   });
   ctx.button('pull the plug', () => {
-    if (L === 0) return ctx.no('The bath is empty. Nothing to drain.');
+    const to = ctx.fire('pull the plug', AT, V);
+    if (!to) return ctx.no('The bath is empty. Nothing to drain.');
     ctx.say(`Glug: −${STEP} L down the plug.`);
-    flow('plug', L - STEP, SPILT);
+    flow('plug', to, SPILT);
   });
   ctx.hint('Press Play all, or turn the tap. Keep turning when it is full.');
   redraw();
 
-  // [state, litres, spilt, last]
-  const STORY = [['empty', 0, 0, ''], ['part', 40, 0, 'tap'], ['part', 80, 0, 'tap'], ['part', 120, 0, 'tap'], ['full', 160, 0, 'tap'], ['full', 160, 40, 'spill'],
-    ['part', 120, 40, 'plug'], ['part', 80, 40, 'plug'], ['part', 40, 40, 'plug'], ['empty', 0, 40, 'plug']];
+  // which pipe runs at each step: the fifth turn of the tap goes out of the overflow
+  const RUNS = ['tap', 'tap', 'tap', 'tap', 'spill', 'plug', 'plug', 'plug', 'plug'];
+  const STORY = ctx.run(RUNS.map(k => (k === 'plug' ? 'pull the plug' : 'turn the tap')));
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const [, l, spilt, last] = STORY[j];
-      ctx.say(`${NAMES[id]}: ${l} L.`);
-      if (play && last && j > 0) return flow(last, l, spilt);
-      L = l; SPILT = spilt; LAST = last; AT = id; redraw();
+      const to = STORY[j], last = RUNS[j - 1] || '', spilt = RUNS.slice(0, j).filter(k => k === 'spill').length * STEP;
+      ctx.say(`${NAMES[id]}: ${to.v.level} L.`);
+      if (play && last && j > 0) return flow(last, to, spilt);
+      ({ at: AT, v: V } = to); L = V.level; SPILT = spilt; LAST = last; redraw();
     },
     tick(t) {
       for (const p of document.querySelectorAll('#art .stream')) p.setAttribute('stroke-dashoffset', n1(-t * 70));
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

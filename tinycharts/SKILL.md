@@ -63,18 +63,21 @@ Read the reference of the type before you draw. It gives the layout, the statech
 bun <skill>/build/new.mjs <type> <dir>/<name>
 ```
 
-For a long technical flow (20 states or more, many services), use the second flowchart template, `flowchart-tech`. It has the steps down the middle, the ways each step fails beside them, and one board for each service. A flow that is mostly messages between a few actors is a sequence.
+For a long technical flow (20 states or more, many services), use the second flowchart template, `flowchart-tech`. The kit lays it out from the `.mmd`. The steps run down the middle, and the ways each step fails stand beside them. Each service has one board. Write only the picture on each board. A flow that is mostly messages between a few actors is a sequence.
 
 ### 4. Write the statechart
 
 Write `<name>.mmd` as Mermaid `stateDiagram-v2`. Put the guards in square brackets on the arrows: `shut --> open: open [unlocked]`. `references/sheet.md` says how the check reads choices, `[else]` and group states.
 
+Then change `LOGIC` in `<name>.js`: the start data, one function for each guard, and one function for each event that changes the data. The check and the buttons both use `LOGIC`. Do not write a guard or an effect a second time.
+
 ### 5. Draw, and add the buttons
 
-- Change the picture in `<name>.js` to the new subject.
+- Change the picture in `<name>.js` to the new subject. Write the file with the Write and Edit tools. Do not put a long file in a Bash heredoc: Claude Code can refuse the command, and then you must write the file again.
+- Give `fit` to each text on a sign, a wall, a card or a room, so that the text stays on it.
 - Mark every state with `group('data-state="<id>"', …)`.
-- A press that is not allowed calls `ctx.no('<why, in one line>')`.
-- `goto(id)` sets the data of state `id` as well as the picture, because a link or a PNG opens a state with no steps before it.
+- Each button calls `ctx.fire(event, AT, V)`. The result is the next state and its data. The result is `null` when the statechart does not allow the event. Then call `ctx.no('<why, in one line>')`.
+- `ctx.run([…events])` gives the states of the story with their data. `goto(id)` takes the data of state `id` from that list. A link or a PNG opens a state with no steps before it.
 - Draw the lit look of a state so that it does not cover the main object: a red ring goes round it or under it, not across it.
 - The page has a Reset button. Do not add one.
 
@@ -98,7 +101,11 @@ Write 2–3 rules in `<name>.check.mjs`. Each rule is a thing that must always h
 bun <skill>/build/make.mjs <dir>/<name>.js -o <dir>/<name>.html --png <dir>/png
 ```
 
-Make runs the check, builds the page, audits every state, and plays the story. Fix every line it prints. Make does not press the buttons, so press each one on the page. Then look at the PNGs, because the audit only finds text on text. It does not find text past its card, a line through text, or text on a picture.
+Make runs the check, builds the page, audits every state, and plays the story. Then make presses each button in each state, and presses the buttons in a mixed order. It compares the page with the statechart after each press. Fix every line it prints. Then look at the PNGs, because the audit does not find text on a picture.
+
+If the person has a log of a real case, add `--log <log>.jsonl`. The page then plays what really occurred, and marks each step that the statechart does not allow in red (`references/sheet.md`, Replay a real log).
+
+If the person asks where a process is slow, or what a change does to it, write a `SIM` in the sheet. The page then runs 1000 cases and shows the longest queue in red (`references/sheet.md`, What if). It needs a sheet that `drawFlow` draws.
 
 To hand the sheet over:
 
@@ -112,7 +119,7 @@ Do not change the colours in the kit or in the sheet. Write a theme, and add `--
 
 ## Rules
 
-- **All lettering on the sheet is English.**
+- **All lettering on the sheet is English, unless the user asks for Vietnamese.** The build gives a sheet with Vietnamese letters its own fonts, and puts the buttons round the sheet in Vietnamese.
 - **Draw it, do not diagram it.** Each state is a place or a thing in the picture, with people, objects and animals where they fit. Boxes and arrows alone are a failure.
 - **Density.** The sheet reaches the counts "from the original" in the density line of its reference. A sheet that keeps the template layout usually reaches them. An item that the line does not count has no target. A sheet that looks emptier than the original type is a failure.
 - **Technical sheets** stand the objects on a ground board with arrows between them. Add people where a person acts. Do not draw a whole street. Use `ctx.follow(true)` on a dense sheet.

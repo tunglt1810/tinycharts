@@ -23,9 +23,19 @@ const SAY = {
   home: 'Back through the gate the walk started at, and home for breakfast.',
 };
 const SEED = 4;
-let AT = 'gate', V = { lead: true, back: false };
-const OFF = ['field', 'squirrel', 'fountain'];
-const canon = id => ({ lead: !OFF.includes(id), back: id === 'home' });
+// back: the loop is done and the dog is at the gate again
+const LOGIC = {
+  init: { lead: true, back: false },
+  guard: { 'on the lead': v => v.lead, 'off the lead': v => !v.lead, 'back at the gate': v => v.back },
+  effect: {
+    'set off': v => ({ ...v, back: false }),
+    'let him off': v => ({ ...v, lead: false }),
+    'lead on': v => ({ ...v, lead: true }),
+    'back to the gate': v => ({ ...v, back: true }),
+    'next walk': () => LOGIC.init,
+  },
+};
+let AT = 'gate', V = LOGIC.init;
 const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 const pin = (n, fn) => () => { _seed = n; fn(); };
 
@@ -318,21 +328,10 @@ function draw(seed) {
 }
 
 // the next step from a state, as the statechart has it
-function plan(at, v) {
-  switch (at) {
-    case 'gate': return v.back ? { to: 'home', v } : { to: 'lamp', v: { ...v, back: false } };
-    case 'field': return v.lead ? { to: 'pond', v } : { no: 'The duck pond is next. Put the lead on first: the dog never goes in the pond.' };
-    case 'squirrel': return { to: 'field', v, say: 'A whistle. He trots back to the field, very pleased with himself.' };
-    case 'bench': return v.lead ? { to: 'kiosk', v } : { no: 'The kiosk is by the road. Put the lead on first.' };
-    case 'kiosk': return { to: 'gate', v: { ...v, back: true }, say: 'Back at the gate the walk started at. The loop is done.' };
-    case 'home': return { to: 'gate', v: { lead: true, back: false }, say: 'Next morning. Lead on, and through the gate again.' };
-    default: return { to: STOPS[STOPS.indexOf(at) + 1], v };
-  }
-}
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(SEED); ctx.state(AT); };
+  const redraw = () => { draw(SEED); ctx.state(AT, V); };
   // the path from one stop to the next, through its bends
   const legOf = (from, to) => {
     const a = from === 'home' ? null : from === 'squirrel' ? STOP_I.field : STOP_I[from];
@@ -351,48 +350,58 @@ function init(ctx) {
       if (steps && d - left >= STEP) { steps.insertAdjacentHTML('beforeend', stepsOn(sp, left + 0.01, d)); left = Math.floor(d / STEP) * STEP; }
     } });
   };
-  const go = (to, v, say) => {
+  const go = ({ at: to, v }, say) => {
     const from = AT;
     ctx.say(say || SAY[to]);
     const land = () => { AT = to; V = v; redraw(); };
     const m0 = mins(TIME[from]), m1 = mins(TIME[to]) + (mins(TIME[to]) < m0 ? 24 * 60 : 0);
     if (to === 'squirrel') { sweep(ctx, $('clock'), m0, m1, 1300); glide(ctx, $('dog'), POSE.field[1], POSE.squirrel[1], { arc: 20, ms: 1300, follow: 900, then: land }); }
-    else if (from === 'squirrel') glide(ctx, $('dog'), POSE.squirrel[1], POSE.field[1], { arc: 20, ms: 1300, follow: 900, then: () => { AT = 'field'; V = v; redraw(); if (to !== 'field') go(to, v, say); } });
+    else if (from === 'squirrel') glide(ctx, $('dog'), POSE.squirrel[1], POSE.field[1], { arc: 20, ms: 1300, follow: 900, then: () => { AT = 'field'; V = v; redraw(); if (to !== 'field') go({ at: to, v }, say); } });
     else walkLeg(legOf(from, to).map(p => [p[0], p[1], 0]), m0, m1, land);
   };
 
   const toggle = () => {
     if (AT === 'squirrel') return ctx.no('The dog is up at the trees. Whistle him back first.');
-    if (!OFF.includes(AT) && AT !== 'bench') return ctx.no(AT === 'home' ? 'The walk is over.' : `Not here: ${NAMES[AT]} is too near the road or the water. The lead stays on.`);
-    if (AT === 'bench' && V.lead) return ctx.no('The kiosk and the road are next. The lead stays on now.');
-    V = { ...V, lead: !V.lead }; redraw(); ctx.hop($('dog'));
+    const to = ctx.fire(V.lead ? 'let him off' : 'lead on', AT, V);
+    if (!to) return ctx.no(AT === 'home' ? 'The walk is over.' : AT === 'bench' ? 'The kiosk and the road are next. The lead stays on now.' : `Not here: ${NAMES[AT]} is too near the road or the water. The lead stays on.`);
+    V = to.v; redraw(); ctx.hop($('dog'));
     ctx.say(V.lead ? 'Click. The lead is on again.' : 'Off the lead. Away he goes.');
   };
+  const NEXT = { gate: 'set off', squirrel: 'whistle', kiosk: 'back to the gate', home: 'next walk' };
+  const BACK = {
+    squirrel: 'A whistle. He trots back to the field, very pleased with himself.', kiosk: 'Back at the gate the walk started at. The loop is done.',
+    home: 'Next morning. Lead on, and through the gate again.',
+  };
   ctx.button('next step', () => {
-    const p = plan(AT, V);
-    if (p.no) return ctx.no(p.no);
-    go(p.to, p.v, p.say);
+    const to = ctx.fire(AT === 'gate' && V.back ? 'go home' : NEXT[AT] || 'next step', AT, V);
+    if (!to) return ctx.no(AT === 'field' ? 'The duck pond is next. Put the lead on first: the dog never goes in the pond.' : 'The kiosk is by the road. Put the lead on first.');
+    go(to, BACK[AT]);
   });
   ctx.button('lead on / off', toggle);
   ctx.button('a squirrel!', () => {
     if (AT === 'squirrel') return ctx.no('He is chasing one already.');
-    if (AT !== 'field') return ctx.no('No squirrels here. They come down only in the big field.');
-    if (V.lead) return ctx.no('On the lead, the dog only looks. Let him off first.');
-    go('squirrel', V);
+    const to = ctx.fire('a squirrel', AT, V);
+    if (!to) return ctx.no(AT === 'field' ? 'On the lead, the dog only looks. Let him off first.' : 'No squirrels here. They come down only in the big field.');
+    go(to);
   });
   ctx.button('go home', () => {
     if (AT === 'home') return ctx.no('Home already.');
-    if (AT !== 'gate' || !V.back) return ctx.no(AT === 'gate' ? 'The walk has only begun. It goes round the whole loop first.' : 'Not from here. Every walk ends back at the gate.');
-    go('home', V);
+    const to = ctx.fire('go home', AT, V);
+    if (!to) return ctx.no(AT === 'gate' ? 'The walk has only begun. It goes round the whole loop first.' : 'Not from here. Every walk ends back at the gate.');
+    go(to);
   });
   ctx.hint('Press Play all, or next step. Let him off in the big field, then try next step.');
   redraw();
 
+  // the field and the fountain are shown off the lead, the bench with the lead on again
+  const n = 'next step', off = 'let him off', on = 'lead on';
+  const STORY = ctx.run(['set off', n, n, off, 'a squirrel', 'whistle', on, n, n, off, n, on, n, 'back to the gate', 'go home']);
+  const stop = id => STORY.find(s => s.at === id && s.v.lead !== ['field', 'squirrel', 'fountain'].includes(id));
   return {
     goto(id, play) {
-      const v = canon(id);
-      if (play && id !== AT) go(id, v);
-      else { AT = id; V = v; ctx.say(SAY[id]); redraw(); }
+      const to = stop(id);
+      if (play && id !== AT) go(to);
+      else { ({ at: AT, v: V } = to); ctx.say(SAY[id]); redraw(); }
     },
     tick(t) {
       // each car drives the length of the road only, and fades in and out at its ends

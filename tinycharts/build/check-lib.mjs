@@ -4,53 +4,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseMmd } from './mmd.mjs';
+import { machine } from './machine.mjs';
+import { kitSource } from './build.mjs';
 
 const BUILT_IN = 'Every step can happen, and none is a dead end';
 const steps = n => `${n} step${n === 1 ? '' : 's'}`;
-const keyOf = (at, vars) => at + '|' + JSON.stringify(vars, Object.keys(vars).sort());
-
-function machine(m, { guard, effect }) {
-  const byId = new Map(m.states.map(s => [s.id, s]));
-  const ancestors = id => { const a = []; for (let p = byId.get(id)?.parent; p; p = byId.get(p)?.parent) a.push(p); return a; };
-  const enter = id => { while (m.initialOf.has(id)) id = m.initialOf.get(id); return id; };
-  const target = e => (e.to === '[*]' ? (e.parent ? `${e.parent}/[*]` : '[*]') : enter(e.to));
-  const out = m.edges.filter(e => e.from !== '[*]');
-  const outgoing = at => {
-    if (at === '[*]') return [];
-    if (at.endsWith('/[*]')) { const p = at.slice(0, -4); return out.filter(e => e.from === p && !e.event); }
-    const from = new Set([at, ...ancestors(at)]);
-    return out.filter(e => from.has(e.from));
-  };
-  const name = e => e.event || (e.to === '[*]' ? 'finish' : `go to ${e.to}`);
-
-  function enabled(e, vars, dropped) {
-    if (!e.guard || e.guard === dropped) return true;
-    if (e.guard === 'else') {
-      return !out.some(o => o !== e && o.from === e.from && o.event === e.event && o.guard !== 'else' && enabled(o, vars, dropped));
-    }
-    return !!guard[e.guard](vars);
-  }
-
-  // All moves from one state: [{at, vars, via, edges}]. A choice is passed
-  // straight through, so its arrows add no step of their own.
-  function moves(at, vars, dropped, seen = new Set()) {
-    const res = [];
-    for (const e of outgoing(at)) {
-      if (!enabled(e, vars, dropped)) continue;
-      const v = effect[e.event] ? effect[e.event](vars) : vars;
-      const to = target(e);
-      if (byId.get(to)?.kind === 'choice') {
-        if (seen.has(to)) throw new Error(`choice ${to} loops back to itself`);
-        for (const c of moves(to, v, dropped, new Set([...seen, to]))) res.push({ ...c, via: name(e), edges: [e, ...c.edges], choices: [to, ...c.choices] });
-      } else res.push({ at: to, vars: v, via: name(e), edges: [e], choices: [] });
-    }
-    return res;
-  }
-  return { moves, ancestors, out, enter };
-}
+export const keyOf = (at, vars) => at + '|' + JSON.stringify(Object.keys(vars).sort().map(k => [k, vars[k]]));
 
 // stop(node) ends the visit early: a mutant run only needs its first break.
-function explore(m, mc, init, limit, dropped, stop = null) {
+export function explore(m, mc, init, limit = 10000, dropped = null, stop = null) {
   const start = { at: mc.enter(m.initial), vars: init, prev: null, via: null };
   const nodes = new Map([[keyOf(start.at, init), start]]), order = [start], fired = new Set(), reached = new Set(), dead = [];
   let nSteps = 0;
@@ -84,6 +46,13 @@ function trail(node) {
   const t = [];
   for (let n = node; n.prev; n = n.prev) t.unshift(n.via);
   return t;
+}
+
+// The LOGIC of a sheet, and any other names at the top of its file that a rule
+// needs. The file is a script that shares a scope with the kit.
+export function sheetOf(file, ...names) {
+  const mmd = file.replace(/\.js$/, '.mmd'), chart = fs.existsSync(mmd) ? parseMmd(fs.readFileSync(mmd, 'utf8'), path.basename(mmd)) : null;
+  return new Function('CHART', `${kitSource()}\nreturn (() => {\n${fs.readFileSync(file, 'utf8')}\nreturn { ${['LOGIC', ...names].join(', ')} };\n})();`)(chart);
 }
 
 export function check({ mmd, title, init = {}, guard = {}, effect = {}, rules, mutants = {}, limit = 10000 }) {

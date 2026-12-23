@@ -16,7 +16,19 @@ const IDS = LAYERS.map(l => l[0]);
 const Z0 = []; { let z = 0; for (const l of LAYERS) { Z0.push(z); z += l[3] + G; } }
 const NAMES = { board: 'the board', base: 'the bottom sponge', jam: 'the jam', middle: 'the middle sponge', cream: 'the cream', top: 'the top sponge', iced: 'iced' };
 const START = 600;
-let AT = 'board', V = { on: 0, soft: false }, MIN = START, LIFT = -1;
+// on: layers on the board; soft: the top one has not set yet
+const LOGIC = {
+  init: { on: 0, soft: false, slid: false, runny: false, iced: false },
+  guard: { 'still soft': v => v.soft, 'layer below is set': v => !v.soft, 'top is set': v => !v.soft },
+  effect: {
+    // a layer put on a soft one slides off: record it, so a rule can see it
+    'add a layer': v => ({ ...v, on: v.on + 1, slid: v.slid || v.soft, soft: true }),
+    'wait to set': v => ({ ...v, soft: false }),
+    'ice it': v => ({ ...v, on: v.on + 1, iced: true, runny: v.soft }),
+    'start again': () => LOGIC.init,
+  },
+};
+let AT = 'board', V = LOGIC.init, MIN = START, LIFT = -1;
 const RISE = 14;
 
 const K = 1.2247449, Q = 0.7071068;
@@ -157,7 +169,7 @@ function init(ctx) {
       g.style.transform = up ? `translate(0px,-40px)${k === LIFT ? ' scale(1.06)' : ''}` : '';
     }
   };
-  const redraw = () => { draw(5); ctx.state(AT); lift(-1, false); };
+  const redraw = () => { draw(5); ctx.state(AT, V); lift(-1, false); };
   const drop = i => { const el = document.querySelector(`#art .lay[data-i="${i}"]`); arrive(ctx, el, [0, 0, Z0[i] + 260], [0, 0, Z0[i]]); };
   const SAY = {
     base: 'The bottom sponge goes on the board. Warm from the oven.',
@@ -168,36 +180,36 @@ function init(ctx) {
   };
 
   const add = () => {
-    const i = IDS.indexOf(AT);
+    const to = ctx.fire('add a layer', AT, V);
     if (AT === 'iced') return ctx.no('The icing goes on last. Nothing goes on top of it.');
     if (AT === 'top') return ctx.no('All five layers are on. Ice it now.');
-    if (V.soft) return ctx.no(`${cap(NAMES[AT])} is still soft. Wait for it to set.`);
-    AT = IDS[i + 1]; V = { on: i + 1, soft: true }; MIN += 10;
-    ctx.say(SAY[AT]); redraw(); drop(i + 1); sweepIn(ctx, $('clock'), MIN - 10, MIN, 900); ctx.hop($('baker'));
+    if (!to) return ctx.no(`${cap(NAMES[AT])} is still soft. Wait for it to set.`);
+    ({ at: AT, v: V } = to); MIN += 10;
+    ctx.say(SAY[AT]); redraw(); drop(V.on); sweepIn(ctx, $('clock'), MIN - 10, MIN, 900); ctx.hop($('baker'));
   };
   const wait = () => {
+    const to = ctx.fire('wait to set', AT, V);
     if (AT === 'board' || AT === 'iced') return ctx.no(AT === 'board' ? 'The board is ready. Nothing to wait for.' : 'Iced and set. Cut it.');
-    if (!V.soft) return ctx.no(`${cap(NAMES[AT])} has set already.`);
+    if (!to) return ctx.no(`${cap(NAMES[AT])} has set already.`);
     const m = LAYERS[IDS.indexOf(AT)][7];
     sweep(ctx, $('clock'), MIN, MIN + m, 1400);
-    MIN += m; V.soft = false;
+    MIN += m; V = to.v;
     ctx.say(`${m} minutes later: set. The next layer can go on.`);
     tween(ctx, 1400, () => {}, redraw);
   };
   const ice = () => {
-    if (AT === 'iced') return ctx.no('It is iced already.');
-    if (AT !== 'top') return ctx.no('The icing goes on last, on the top sponge.');
-    if (V.soft) return ctx.no('The top sponge is warm. Icing on it would run.');
-    AT = 'iced'; V = { on: 6, soft: false }; MIN += 10;
+    const to = ctx.fire('ice it', AT, V);
+    if (!to) return ctx.no(AT === 'iced' ? 'It is iced already.' : AT === 'top' ? 'The top sponge is warm. Icing on it would run.' : 'The icing goes on last, on the top sponge.');
+    ({ at: AT, v: V } = to); MIN += 10;
     ctx.say('The icing, the strawberries, one candle.'); redraw(); drop(6); sweepIn(ctx, $('clock'), MIN - 10, MIN, 900);
   };
   ctx.button('add a layer', add);
   ctx.button('wait to set', wait);
   ctx.button('ice it', ice);
   ctx.button('start again', () => {
-    if (AT !== 'iced') return ctx.no('Finish this cake first.');
-    const was = MIN;
-    AT = 'board'; V = { on: 0, soft: false }; MIN = START;
+    const to = ctx.fire('start again', AT, V), was = MIN;
+    if (!to) return ctx.no('Finish this cake first.');
+    ({ at: AT, v: V } = to); MIN = START;
     ctx.say('Eaten. A clean board for the next one.'); redraw(); drop(0); sweepIn(ctx, $('clock'), was, MIN, 1200);
   });
   ctx.hint('Press Play all, or add a layer. Click a layer to lift it.');
@@ -219,10 +231,11 @@ function init(ctx) {
     }, () => { for (const g of lays()) g.removeAttribute('transform'); const guides = $('guides'); if (guides) guides.style.opacity = ''; });
   }
 
+  const STORY = ctx.run([...IDS.slice(1, -1).flatMap(() => ['add a layer', 'wait to set']), 'ice it']);
   return {
     goto(id, play) {
       const i = IDS.indexOf(id), prev = IDS.indexOf(AT), was = MIN;
-      AT = id; V = { on: i, soft: i > 0 && i < 6 }; MIN = minAt(i) + (i ? 10 : 0);
+      ({ at: AT, v: V } = STORY.find(s => s.at === id)); MIN = minAt(i) + (i ? 10 : 0);
       ctx.say(id === 'board' ? 'An empty board.' : (SAY[id] || 'The icing, the strawberries, one candle.'));
       redraw();
       if (play && i !== prev) { drop(i); sweepIn(ctx, $('clock'), was, MIN, 900); }

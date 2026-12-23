@@ -17,8 +17,27 @@ const SAY = {
 };
 const SPAN = 45, X0 = 272, X1 = 740, AX = 950, SEED = 12;
 const xs = t => X0 + t / SPAN * (X1 - X0);
-const fresh = () => ({ flashed: false, due: 0, on: false, extra: false, t2: 0 });
-let AT = 'open', T = 0, V = fresh();
+// due: trains still to come; on: a train on the crossing; extra: a second train was detected
+const LOGIC = {
+  init: { flashed: false, bar: 'up', on: false, due: 0, extra: false },
+  guard: {
+    'not flashed': v => !v.flashed, 'lights flashed': v => v.flashed,
+    'no second train yet': v => !v.extra, 'train due': v => v.due > 0, 'crossing clear': v => !v.on && v.due === 0,
+  },
+  effect: {
+    'train detected': v => ({ ...v, flashed: false, due: 1, extra: false }),
+    'wait 6 s': v => ({ ...v, flashed: true }),
+    'lower barrier': v => ({ ...v, bar: 'lowering' }),
+    'barrier down': v => ({ ...v, bar: 'down' }),
+    'another train': v => ({ ...v, due: v.due + 1, extra: true }),
+    'train arrives': v => ({ ...v, due: v.due - 1, on: true }),
+    'train leaves': v => ({ ...v, on: false }),
+    'raise barrier': v => ({ ...v, bar: 'raising' }),
+    'barrier up': v => ({ ...v, bar: 'up', flashed: false }),
+  },
+};
+// T: the second on the axis; t2: when the second train was detected
+let AT = 'open', T = 0, V = { ...LOGIC.init, t2: 0 };
 
 // the plan of one run: when the barrier starts up depends on a second train
 const upAt = () => (V.extra ? 38 : 28);
@@ -235,7 +254,7 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(SEED); ctx.state(AT); };
+  const redraw = () => { draw(SEED); ctx.state(AT, V); };
   // a frame only relights the state: ctx.state also rewrites the URL, too often at 60 a second
   const light = () => document.querySelectorAll('#art [data-state]').forEach(el => el.classList.toggle('lit', el.dataset.state === AT));
   let job = null;
@@ -246,41 +265,41 @@ function init(ctx) {
     const ms = Math.min(4200, 600 + Math.abs(t1 - t0) * 260);
     job = tween(ctx, ms, e => { T = t0 + (t1 - t0) * e; draw(SEED); light(); }, then);
   };
-  const go = (to, t1, v = V) => { V = v; lapse(T, t1, () => { AT = to; T = t1; redraw(); }); };
-  const canon = id => ({ ...fresh(), due: ['warning', 'lowering', 'down'].includes(id) ? 1 : 0, on: id === 'train', flashed: !['open', 'warning'].includes(id) });
+  const go = (to, t1) => { V = { t2: 0, ...to.v }; lapse(T, t1, () => { AT = to.at; T = t1; redraw(); }); };
+  const RUN = ctx.run(['train detected', 'wait 6 s', 'lower barrier', 'barrier down', 'train arrives', 'train leaves', 'raise barrier']);
 
+  // the next event from each state, and the second at which it has happened
+  const NEXT = {
+    open: () => ['train detected', 2], warning: () => (V.flashed ? ['lower barrier', 11] : ['wait 6 s', 8]), lowering: () => ['barrier down', 14],
+    down: () => ['train arrives', 20], train: () => ['train leaves', T + 6], clear: () => (V.due ? ['train arrives', 30] : ['raise barrier', upAt() + 3]),
+    raising: () => ['barrier up', Math.min(SPAN, upAt() + 8)],
+  };
   ctx.button('next step', () => {
-    switch (AT) {
-      case 'open':
-        if (T > 0) { V = fresh(); T = 0; }
-        ctx.say(SAY.warning); return go('warning', 2, { ...V, due: 1 });
-      case 'warning':
-        if (!V.flashed) { ctx.say('The lights flash and the bell rings for six seconds.'); return go('warning', 8, { ...V, flashed: true }); }
-        ctx.say(SAY.lowering); return go('lowering', 11);
-      case 'lowering': ctx.say(SAY.down); return go('down', 14);
-      case 'down': ctx.say(SAY.train); return go('train', 20, { ...V, due: V.due - 1, on: true });
-      case 'train': ctx.say(SAY.clear + (V.due ? ' Another train is due.' : '')); return go('clear', T + 6, { ...V, on: false });
-      case 'clear':
-        if (V.due) { ctx.say('The second train comes through. The barrier stays down.'); return go('train', 30, { ...V, due: V.due - 1, on: true }); }
-        ctx.say(SAY.raising); return go('raising', upAt() + 3);
-      default: ctx.say(SAY.open); return go('open', Math.min(SPAN, upAt() + 8), { ...V, flashed: false });
-    }
+    if (AT === 'open') { V = { ...V, t2: 0, extra: false }; T = 0; }
+    const [event, t] = NEXT[AT](), to = ctx.fire(event, AT, V);
+    ctx.say(event === 'wait 6 s' ? 'The lights flash and the bell rings for six seconds.'
+      : AT === 'clear' && V.due ? 'The second train comes through. The barrier stays down.'
+        : SAY[to.at] + (AT === 'train' && V.due ? ' Another train is due.' : ''));
+    go(to, t);
   });
   ctx.button('another train', () => {
-    if (V.extra) return ctx.no('One more train is enough for this story.');
-    if (!['down', 'train'].includes(AT)) return ctx.no(AT === 'clear' || AT === 'raising' ? 'Too late in this story. The line is clear.' : 'In this story the second train comes once the barrier is down.');
-    V = { ...V, extra: true, t2: T, due: V.due + 1 }; redraw();
+    const to = ctx.fire('another train', AT, V);
+    if (!to && V.extra) return ctx.no('One more train is enough for this story.');
+    if (!to) return ctx.no(AT === 'clear' || AT === 'raising' ? 'Too late in this story. The line is clear.' : 'In this story the second train comes once the barrier is down.');
+    V = { ...to.v, t2: T }; redraw();
     ctx.say(`A second train trips the detector at ${T} s. It reaches the road at 30 s.`);
   });
   ctx.button('lower barrier', () => {
+    const to = ctx.fire('lower barrier', AT, V);
+    if (to) { ctx.say(SAY.lowering); return go(to, 11); }
     if (AT === 'open') return ctx.no('No train is coming. The lights are dark.');
-    if (AT === 'warning' && !V.flashed) return ctx.no(`The lights have flashed for ${Math.round(T - 2)} s. Six seconds first, so drivers can stop.`);
-    if (AT === 'warning') { ctx.say(SAY.lowering); return go('lowering', 11); }
+    if (AT === 'warning') return ctx.no(`The lights have flashed for ${Math.round(T - 2)} s. Six seconds first, so drivers can stop.`);
     return ctx.no(AT === 'raising' ? 'It is going up: the line is clear.' : 'The barrier is down, or coming down, already.');
   });
   ctx.button('raise barrier', () => {
-    if (AT === 'clear' && V.due) return ctx.no('A second train is due. The barrier stays down.');
-    if (AT === 'clear') { ctx.say(SAY.raising); return go('raising', upAt() + 3); }
+    const to = ctx.fire('raise barrier', AT, V);
+    if (to) { ctx.say(SAY.raising); return go(to, upAt() + 3); }
+    if (AT === 'clear') return ctx.no('A second train is due. The barrier stays down.');
     if (AT === 'train') return ctx.no('A train is on the crossing.');
     if (AT === 'lowering' || AT === 'down') return ctx.no('The train has not passed yet.');
     return ctx.no('The barrier is up, or going up, already.');
@@ -292,10 +311,10 @@ function init(ctx) {
     goto(id, play) {
       ctx.say(SAY[id]);
       // the run ends where it started: road open, after the barrier is up
-      if (play && id === 'open' && AT === 'raising') return go('open', Math.min(SPAN, upAt() + 8), { ...V, flashed: false });
-      const v = canon(id), t = CANON[id];
-      if (play && t > T && id !== AT) return go(id, t, v);
-      V = v; AT = id; T = t; redraw();
+      if (play && id === 'open' && AT === 'raising') return go(ctx.fire('barrier up', AT, V), Math.min(SPAN, upAt() + 8));
+      const to = RUN.find(s => s.at === id), t = CANON[id];
+      if (play && t > T && id !== AT) return go(to, t);
+      V = { ...to.v, t2: 0 }; AT = id; T = t; redraw();
     },
     tick(t) {
       const on = Math.floor(t * 2) % 2;

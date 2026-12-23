@@ -3,11 +3,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readPage, textOf, attrOf, shot } from './chrome.mjs';
+import { fileURLToPath } from 'node:url';
+import { openPage } from './page.mjs';
+import { painter } from './paint.mjs';
+import { styleOf } from './letters.mjs';
 import { FONTS, fontFace } from './build.mjs';
-
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { sandbox } from './sandbox.mjs';
 
 function parse(args) {
   const { values: v, positionals: [html] } = parseArgs({ args, allowPositionals: true, options: {
@@ -19,47 +20,46 @@ function parse(args) {
   return { html, sheet: v.sheet || null, state: v.state || null, story: !!v.story, svg: both || !!v.svg, png: both || !!v.png, out: v.o };
 }
 
-async function ready(url) {
-  try { return await readPage(url, 10000); } catch (e) { throw new Error(`export: sheet not ready after 10 s: ${e.message}`); }
+async function ready(html, hash) {
+  try { return await (await openPage(html, { ...hash, bare: 1, export: 1 })).ready(10000); } catch (e) { throw new Error(`export: sheet not ready after 10 s: ${e.message}`); }
 }
 
 // An SVG viewer has no page CSS, so the sheet lettering rules of
 // shell/style.css go in, with its font variables filled in.
-function withFonts(svg) {
-  const css = fs.readFileSync(path.join(ROOT, 'shell', 'style.css'), 'utf8');
+function withFonts(page) {
+  const svg = page.text('svgout'), css = styleOf(page.document);
   const vars = Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(m => [m[1], m[2].trim()]));
   const text = css.match(/^text\.[^\n]*$/gm).join('').replace(/var\((--[\w-]+)\)/g, (_, k) => vars[k]);
-  const faces = FONTS.filter(f => f.cls && new RegExp(`class="[^"]*\\b(${f.cls})\\b`).test(svg)).map(fontFace);
+  const faces = FONTS.filter(f => f.cls && css.includes(f.fam) && new RegExp(`class="[^"]*\\b(${f.cls})\\b`).test(svg)).map(fontFace);
   return svg.replace(/^(<svg[^>]*>)/, `$1<style>${faces.join('')}${text}</style>`);
 }
 
 export async function exportSheet(o) {
-  const base = pathToFileURL(path.resolve(o.html)).href;
-  const hash = extra => '#' + [o.sheet && `sheet=${encodeURIComponent(o.sheet)}`, 'bare=1', ...extra].filter(Boolean).join('&');
-  const first = await ready(base + hash(['export=1', o.state && `state=${encodeURIComponent(o.state)}`]));
-  const key = o.sheet || attrOf(first, 'data-sheet');
-  const story = JSON.parse(attrOf(first, 'data-story') || '[]');
+  const first = await ready(o.html, { sheet: o.sheet, state: o.state });
+  const key = o.sheet || first.document.body.dataset.sheet;
+  const story = JSON.parse(first.document.body.dataset.story || '[]');
   const jobs = o.story ? story.map((id, i) => [id, `${key}-${String(i + 1).padStart(2, '0')}-${id}`])
     : [[o.state, o.state ? `${key}-${o.state}` : key]];
   fs.mkdirSync(o.out, { recursive: true });
   const files = [];
   for (const [id, name] of jobs) {
-    const state = id && `state=${encodeURIComponent(id)}`;
-    const dom = o.story ? await ready(base + hash(['export=1', state])) : first;
-    const svg = textOf(dom, 'textarea', 'svgout');
+    const page = o.story ? await ready(o.html, { sheet: o.sheet, state: id }) : first;
     if (o.svg) {
-      fs.writeFileSync(path.join(o.out, name + '.svg'), withFonts(svg));
+      fs.writeFileSync(path.join(o.out, name + '.svg'), withFonts(page));
       files.push(name + '.svg');
     }
     if (o.png) {
-      const size = [+svg.match(/ width="(\d+)"/)[1], +svg.match(/ height="(\d+)"/)[1]];
-      await shot(base + hash([state]), path.join(o.out, name + '.png'), size);
+      fs.writeFileSync(path.join(o.out, name + '.png'), (await painter(page).paint()).encodeSync('png'));
       files.push(name + '.png');
     }
+    page.close();
   }
+  first.close();
   return files;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  exportSheet(parse(process.argv.slice(2))).then(f => f.forEach(x => console.log(x)), e => { console.error(e.message); process.exit(1); });
+  const o = parse(process.argv.slice(2));
+  sandbox({ read: [o.html], pictures: o.out });
+  exportSheet(o).then(f => f.forEach(x => console.log(x)), e => { console.error(e.message); process.exit(1); });
 }

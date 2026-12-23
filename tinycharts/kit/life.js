@@ -80,7 +80,8 @@ function person(bx, by, { shirt = PAL.sky, pants = 'black', hair = 'short', arm 
   const s = 2.1 * size * (kid ? 0.78 : 1), fx = look < 0 ? -1 : 1, pose = _POSES[arm] || _POSES.down;
   const L = pts => pts.map(([px, py]) => [bx + px * s * fx, by + (py + (sit ? 6 * sit : 0)) * s]);
   const T = (x, y) => L([[x, y]])[0];
-  const attrs = 'class="person"' + (say ? ` data-say="${_attr(say)}"` : '');
+  // data-face: the eyes and the chin, for the audit
+  const attrs = `class="person" data-face="${[[2.7, -30.2], [-1.5, -30.2], [0, -26.6]].map(p => T(...p).map(n1)).join(' ')}"` + (say ? ` data-say="${_attr(say)}"` : '');
   group(attrs, () => {
     out.push(`<ellipse cx="${n1(bx)}" cy="${n1(by + 1)}" rx="${n1(7 * s)}" ry="${n1(2.2 * s)}" fill="${SHADOW}" fill-opacity=".7"/>`);
     if (!sit) for (const side of [-1, 1]) {

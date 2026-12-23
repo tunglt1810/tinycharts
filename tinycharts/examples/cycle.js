@@ -9,8 +9,17 @@ const WINTER = [1176, 470], DIAMOND = -54;
 const NAMES = { hive: 'the hive', meadow: 'the meadow', clover: 'the clover', pond: 'the pond', homeward: 'the way home', winter: 'winter cluster' };
 const NOTES = { hive: 'nectar unloaded', meadow: 'looking about', clover: 'sipping nectar', pond: 'a drink of water', homeward: 'heavy, flying low', winter: 'clustered, warm' };
 const TINT = { hive: '#f3e6c4', meadow: '#dfe9cf', clover: '#ece0e4', pond: '#d8e5ec', homeward: '#e8e0cc', winter: '#e3e9f0' };
-let AT = 'hive', LAP = 1;
-let V = { stores: 0, load: false };
+const LOGIC = {
+  init: { stores: 0, load: false },
+  guard: { 'hive not full': v => v.stores < FULL, 'nectar in the basket': v => v.load },
+  effect: {
+    'sip nectar': v => ({ ...v, load: true }),
+    'rain shower': v => ({ ...v, load: false }),
+    unload: v => ({ ...v, stores: v.stores + (v.load ? 1 : 0), load: false }),
+    spring: v => ({ ...v, ...LOGIC.init }),
+  },
+};
+let AT = 'hive', V = { ...LOGIC.init, lap: 1 };
 
 const rad = a => a * Math.PI / 180;
 const onRing = (a, r = R) => [C0[0] + r * Math.cos(rad(a)), C0[1] + r * Math.sin(rad(a))];
@@ -136,7 +145,7 @@ function draw(seed) {
   // the centre: the lap, the comb, the basket
   out.push(`<circle cx="${C0[0]}" cy="${C0[1]}" r="128" fill="${PAPER}" stroke="${INK}" stroke-width=".9" stroke-dasharray="4 5"/>`);
   _text(C0[0], C0[1] - 70, 'trip this summer', { size: 15, col: LEAD, anchor: 'middle' });
-  _text(C0[0], C0[1] - 30, String(LAP), { size: 40, anchor: 'middle' });
+  _text(C0[0], C0[1] - 30, String(V.lap), { size: 40, anchor: 'middle' });
   for (let k = 0; k < FULL; k++) {
     const hx = C0[0] - 64 + k * 32, hy = C0[1] + 14 + (k % 2) * 16;
     shape(hex(hx, hy, 16), k < V.stores ? PAL.mustard : '#fffdf6', { w: 1 });
@@ -199,68 +208,66 @@ function wayOf(a, b) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(15); ctx.state(AT); };
+  const redraw = () => { draw(15); ctx.state(AT, V); };
   // the swarm holds still while the bee flies: two moving things each frame
   // cost two repaints of the whole sheet, and the flight stutters
   let flying = false;
-  const go = (to, change = () => {}) => {
+  const go = to => {
     flying = true;
     // one smooth flight on a curve, not a hop from point to point
-    walk(ctx, $('bee'), spline(wayOf(AT, to), false, 6).map(p => [...at(...p), 0]), { bob: 4, then: () => { flying = false; change(); AT = to; redraw(); } });
+    walk(ctx, $('bee'), spline(wayOf(AT, to.at), false, 6).map(p => [...at(...p), 0]), { bob: 4, then: () => { flying = false; ({ at: AT, v: V } = to); redraw(); } });
   };
+  // the trip count goes up in the hive, and spring starts it again
+  const count = (from, { at, v }) => ({ at, v: { ...v, lap: at !== 'hive' ? v.lap : from === 'winter' ? 1 : v.lap + 1 } });
   ctx.button('fly on', () => {
-    if (AT === 'winter') return ctx.no('Snow outside. The bees wait for spring.');
-    if (AT === 'hive') {
-      if (V.stores >= FULL) { ctx.say('Every comb is full. The bees cluster for the winter.'); return go('winter'); }
-      ctx.say('Out of the hive, to the meadow.'); return go('meadow');
-    }
-    if (AT === 'clover' && !V.load) return ctx.no('The basket is empty. Sip nectar first.');
-    if (AT === 'homeward') {
-      ctx.say(V.load ? 'Nectar into the comb.' : 'Nothing to unload this time.');
-      return go('hive', () => { V = { stores: V.stores + (V.load ? 1 : 0), load: false }; LAP++; });
-    }
-    const to = RING[RING.indexOf(AT) + 1];
-    ctx.say({ clover: 'On to the clover.', pond: 'A drink at the pond.', homeward: 'Heavy now. Home.' }[to]);
-    go(to);
+    const to = ctx.fire(AT === 'hive' ? 'fly out' : AT === 'homeward' ? 'unload' : 'fly on', AT, V);
+    if (!to) return ctx.no(AT === 'winter' ? 'Snow outside. The bees wait for spring.' : 'The basket is empty. Sip nectar first.');
+    ctx.say({
+      winter: 'Every comb is full. The bees cluster for the winter.', meadow: 'Out of the hive, to the meadow.', clover: 'On to the clover.',
+      pond: 'A drink at the pond.', homeward: 'Heavy now. Home.', hive: V.load ? 'Nectar into the comb.' : 'Nothing to unload this time.',
+    }[to.at]);
+    go(count(AT, to));
   });
   ctx.button('sip nectar', () => {
-    if (AT !== 'clover') return ctx.no('Nectar is in the clover.');
+    const to = ctx.fire('sip nectar', AT, V);
+    if (!to) return ctx.no('Nectar is in the clover.');
     if (V.load) return ctx.no('The basket is full already.');
-    V.load = true; redraw(); ctx.say('Sip, sip. The basket is full.');
+    V = to.v; redraw(); ctx.say('Sip, sip. The basket is full.');
   });
   ctx.button('rain shower', () => {
-    if (AT !== 'meadow' && AT !== 'clover') return ctx.no('Rain only matters out in the flowers.');
+    const to = ctx.fire('rain shower', AT, V);
+    if (!to) return ctx.no('Rain only matters out in the flowers.');
     ctx.say('Rain! Home at once, the basket washed empty.');
-    go('homeward', () => { V.load = false; });
+    go(to);
   });
   ctx.button('spring', () => {
-    if (AT !== 'winter') return ctx.no('Spring comes after winter.');
+    const to = ctx.fire('spring', AT, V);
+    if (!to) return ctx.no('Spring comes after winter.');
     ctx.say('Spring. The combs are eaten. Start again.');
-    go('hive', () => { V = { stores: 0, load: false }; LAP = 1; });
+    go(count(AT, to));
   });
   ctx.hint('Press Play all for one summer, or fly on.');
   redraw();
 
-  // [state, combs, basket, trip]
-  const STORY = [['hive', 4, false, 5], ['meadow', 4, false, 5], ['clover', 4, true, 5], ['pond', 4, true, 5], ['homeward', 4, true, 5], ['hive', 5, false, 6],
-    ['winter', 5, false, 6], ['hive', 0, false, 1], ['meadow', 0, false, 1], ['homeward', 0, false, 1], ['hive', 0, false, 2]];
+  // the last trip of the summer, the winter, then a wet first trip
+  const TRIP = ['fly out', 'fly on', 'sip nectar', 'fly on', 'fly on', 'unload'], ALL = [{ at: 'hive', v: V }];
+  for (const event of [...Array(5).fill(TRIP).flat(), 'fly out', 'spring', 'fly out', 'rain shower', 'unload']) { const s = ALL.at(-1); ALL.push(count(s.at, ctx.fire(event, s.at, s.v))); }
+  const STORY = ALL.slice(4 * TRIP.length).filter(s => s.at !== 'clover' || s.v.load);
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const [, stores, load, lap] = STORY[j];
-      const set = () => { V = { stores, load }; LAP = lap; };
       ctx.say(`${NAMES[id]}: ${NOTES[id]}.`);
-      if (play && id !== AT) go(id, set);
-      else { set(); AT = id; redraw(); }
+      if (play && id !== AT) go(STORY[j]);
+      else { ({ at: AT, v: V } = STORY[j]); redraw(); }
     },
     tick(t) {
       if (flying) return;
       const b = $('buzz'), [x, y] = centre('hive');
       if (b) b.setAttribute('transform', `rotate(${n1(Math.sin(t * 0.9) * 14)} ${n1(x)} ${n1(y - 30)})`);
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

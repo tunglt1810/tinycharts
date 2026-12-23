@@ -73,8 +73,7 @@ Each GIF is a recording of Play all on the example sheet of one type. Open a she
 
 ## Requirements
 
-- [Bun](https://bun.sh) 1.1 or later. All commands use Bun.
-- Google Chrome or Chromium. The checks, the exports and the GIF recorder use headless Chrome. If Chrome is not in a usual place, set `CHROME` to its path.
+- [Bun](https://bun.sh) 1.2 or later. All commands use Bun.
 - [ffmpeg](https://ffmpeg.org), only for GIF files. On macOS: `brew install ffmpeg`.
 
 ## Setup
@@ -109,7 +108,9 @@ Then ask Claude Code for a diagram. Some prompts:
 |---|---|
 | See all 28 example sheets on one page | `bun scripts/gallery.mjs -o .tmp/all.html` |
 | Start a new sheet from the template of a type | `bun tinycharts/build/new.mjs <type> <dir>/<name>` |
-| Check a sheet, build its page and audit every state | `bun tinycharts/build/make.mjs <dir>/<name>.js -o <dir>/<name>.html [--png <dir>/png]` |
+| Check a sheet, build its page, audit every state, press the buttons and compare the page with its statechart | `bun tinycharts/build/make.mjs <dir>/<name>.js -o <dir>/<name>.html [--png <dir>/png]` |
+| Replay a real log on the sheet, with the steps that the statechart does not allow in red | add `--log <log>.jsonl` to `make.mjs` (the sheet needs a `LOG` map, see `tinycharts/references/sheet.md`) |
+| Run 1000 cases with sliders, and see where the longest queue is | write a `SIM` in the sheet (see `tinycharts/references/sheet.md`), then `make.mjs` as usual |
 | Build with other colours (see `tinycharts/themes/`) | add `--theme <theme>.json` to `make.mjs` or `build.mjs` |
 | Build a page only, with no checks | `bun tinycharts/build/build.mjs <a>.js [<b>.js ...] -o <page>.html [--logic]` |
 | Export SVG and PNG files | `bun tinycharts/build/export.mjs <page>.html [--state <id> \| --story] [--svg] [--png] -o <dir>` |
@@ -134,7 +135,9 @@ On a page with more than one sheet, add `--sheet <key>` to `export.mjs` and `gif
 
 ## How the GIF recorder works
 
-`gif.mjs` opens the page in headless Chrome through the DevTools protocol. It hides the side panel, keeps the whole sheet in view (the camera does not zoom), presses Play all, and records the sheet until the story ends. Then ffmpeg makes the GIF with one palette for all frames. The recorder stops after `--max` seconds (default 180) if the story does not end.
+`gif.mjs` needs no browser. It runs the page's own scripts on a light DOM ([linkedom](https://github.com/WebReflection/linkedom)) with a virtual clock, and paints the sheet with Skia ([@napi-rs/canvas](https://github.com/Brooooooklyn/canvas)). It keeps the whole sheet in view (the camera does not zoom), presses Play all, and paints one picture for each frame until the story ends. Then ffmpeg makes the GIF with one palette for all frames. `make.mjs` and `export.mjs` use the same page and the same painter.
+
+These three commands run the scripts of the page outside a browser. On macOS they run in a system sandbox (`sandbox-exec`): the page cannot read your files, write outside its output, start other programs or use the network. The sandbox lowers the risk, but do not build a public service on it. On other systems there is no sandbox and the commands print a warning, so use them only on pages that you made or trust. If you already run the commands in a sandbox of your own, set `TINYCHARTS_SANDBOX=off`, because macOS does not start one sandbox inside another. The recorder stops after `--max` seconds (default 180) if the story does not end.
 
 ## Layout
 

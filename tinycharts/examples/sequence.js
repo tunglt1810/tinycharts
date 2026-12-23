@@ -35,8 +35,21 @@ const PILLS = [
 ];
 // activation bars: lane, first row, last row
 const BARS = [['chrome', 0, 3], ['keycloak', 1, 2], ['phone', 3, 5], ['chrome', 5, 6], ['keycloak', 6, 9], ['pg', 7, 8]];
-let AT = 'idle', HOP = null;
-let V = { ch: 0, sig: -1, face: false };
+// ch: the challenge sent last; sig: the challenge that the signature is for
+const LOGIC = {
+  init: { ch: 0, sig: -1, face: false },
+  guard: { 'face matches': v => v.face, 'signature fits': v => v.sig === v.ch },
+  effect: {
+    // a fresh challenge each time; the count stops at 2 so the search ends
+    challenge: v => ({ ...v, ch: v.ch < 2 ? v.ch + 1 : 1, sig: -1 }),
+    'Face ID': v => ({ ...v, face: true }),
+    'a stranger looks': v => ({ ...v, face: false }),
+    signature: v => ({ ...v, sig: v.ch }),
+    'replay an old one': v => ({ ...v, sig: v.ch - 1 }),
+    'sign out': v => ({ ...v, face: false, sig: -1 }),
+  },
+};
+let AT = 'idle', V = LOGIC.init, HOP = null;
 
 const lane = k => LANES[k];
 
@@ -117,60 +130,56 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(3); ctx.state(AT); };
-  // send the message that leads to state id: the envelope hops along its row
-  const send = (id, change = () => {}) => {
-    const i = ROW[id], [, a, b, , , via] = ROWS[i], y = rowY(i);
+  const redraw = () => { draw(3); ctx.state(AT, V); };
+  // send the message that leads to a state: the envelope hops along its row
+  const send = to => {
+    const i = ROW[to.at], [, a, b, , , via] = ROWS[i], y = rowY(i);
     const pts = [[lane(a), y], ...(via ? [[lane('nginx'), y]] : []), [lane(b), y]];
-    change(); AT = id; HOP = pts[0]; redraw();
+    ({ at: AT, v: V } = to); HOP = pts[0]; redraw();
     hops(ctx, $('msg'), pts.map(p => [...at(...p), 0]), { then: () => { HOP = null; redraw(); } });
   };
-  const NEXT = { idle: 'asked', asked: 'begun', begun: 'challenged', challenged: 'prompting', signed: 'returned', returned: 'checking', checking: 'lookup', lookup: 'keyed' };
+  const NEXT = {
+    idle: 'sign in', asked: 'begin', begun: 'challenge', challenged: 'ask the phone', prompting: 'Face ID', signed: 'signature',
+    returned: 'finish', checking: 'find the key', lookup: 'public key', keyed: 'verify', signed_in: 'sign out',
+  };
   const SAY = {
-    asked: 'You press Sign in. No password box.', begun: 'Chrome asks Keycloak to begin, through NGINX.',
+    idle: 'Signed out. Press next message to sign in again.', asked: 'You press Sign in. No password box.', begun: 'Chrome asks Keycloak to begin, through NGINX.',
     challenged: 'Keycloak sends a fresh challenge: 7f3a.', prompting: 'Chrome asks the phone to sign it.',
-    returned: 'The phone sends back the signed challenge.', checking: 'Chrome sends the signature to Keycloak.',
-    lookup: 'Keycloak asks PostgreSQL for the public key.', keyed: 'Here it is. Now Keycloak can check.',
+    signed: 'Face ID knows you. The phone signs.', returned: 'The phone sends back the signed challenge.', checking: 'Chrome sends the signature to Keycloak.',
+    lookup: 'Keycloak asks PostgreSQL for the public key.', keyed: 'Here it is. Now Keycloak can check.', signed_in: 'The signature fits. You are signed in.',
   };
 
   ctx.button('next message', () => {
-    if (AT === 'prompting') { ctx.say('Face ID knows you. The phone signs.'); return send('signed', () => { V.face = true; }); }
-    if (AT === 'keyed') {
-      if (V.sig === V.ch) { ctx.say('The signature fits. You are signed in.'); return send('signed_in'); }
-      ctx.no('That signature is for an old challenge. Keycloak refuses it.');
-      AT = 'idle'; V = { ch: V.ch, sig: -1, face: false }; return redraw();
-    }
-    if (AT === 'signed_in') { ctx.say('Signed out. Press next message to sign in again.'); AT = 'idle'; V.face = false; V.sig = -1; return redraw(); }
-    const to = NEXT[AT];
-    ctx.say(SAY[to]);
-    send(to, () => {
-      if (to === 'challenged') { V.ch++; V.sig = -1; }
-      if (to === 'returned') V.sig = V.ch;
-    });
+    const to = ctx.fire(NEXT[AT], AT, V);
+    if (AT === 'keyed' && to.at === 'idle') ctx.no('That signature is for an old challenge. Keycloak refuses it.');
+    else ctx.say(SAY[to.at]);
+    if (to.at !== 'idle') return send(to);
+    ({ at: AT, v: V } = to); redraw();
   });
   ctx.button('a stranger looks', () => {
-    if (AT !== 'prompting') return ctx.no('The phone is not asking for a face now.');
+    const to = ctx.fire('a stranger looks', AT, V);
+    if (!to) return ctx.no('The phone is not asking for a face now.');
     ctx.no('Face ID does not know that face. The phone signs nothing.');
-    AT = 'idle'; V.face = false; redraw();
+    ({ at: AT, v: V } = to); redraw();
   });
   ctx.button('replay an old one', () => {
-    if (AT !== 'returned') return ctx.no('There is no signature on its way to swap.');
+    const to = ctx.fire('replay an old one', AT, V);
+    if (!to) return ctx.no('There is no signature on its way to swap.');
     ctx.say('An attacker sends yesterday’s signature instead.');
-    send('checking', () => { V.sig = V.ch - 1; });
+    send(to);
   });
   ctx.hint('Press Play all, or next message.');
   ctx.follow(true);
   redraw();
 
-  const STORY = ['idle', 'asked', 'begun', 'challenged', 'prompting', 'signed', 'returned', 'checking', 'lookup', 'keyed', 'signed_in'];
+  const STORY = ctx.run(Object.values(NEXT).slice(0, -1));
   return {
     goto(id, play) {
-      const k = STORY.indexOf(id);
-      V = { ch: k >= 3 ? 1 : 0, sig: k >= 6 ? 1 : -1, face: k >= 5 };
+      const to = STORY.find(s => s.at === id);
       ctx.say(NAMES[id] + '.');
-      if (play && ROW[id] !== undefined) send(id);
-      else { AT = id; HOP = null; redraw(); }
+      if (play && ROW[id] !== undefined) send(to);
+      else { ({ at: AT, v: V } = to); HOP = null; redraw(); }
     },
-    story: STORY,
+    story: STORY.map(s => s.at),
   };
 }

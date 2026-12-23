@@ -13,8 +13,16 @@ const NAMES = {
   wrong: 'not that one', found: 'the right one', walk: 'home under it', home: 'on its hook',
 };
 const UMB = '#c0473a';
-let AT = 'left';
-let V = { open: false, described: false };
+const LOGIC = {
+  init: { open: false, described: false },
+  guard: { 'office open': v => v.open, 'duck handle described': v => v.described },
+  effect: {
+    'wait for nine': v => ({ ...v, open: true }),
+    'describe the handle': v => ({ ...v, described: true }),
+    'another day': () => LOGIC.init,
+  },
+};
+let AT = 'left', V = LOGIC.init;
 
 // a panel's frame: a little skewed, like a hand-ruled page
 function frame(id) {
@@ -75,7 +83,7 @@ const SCENES = {
     put(220, 1, () => { const [sx, sy] = P(100, 120, 60); group('class="lost"', () => umbrella(sx + 6, sy + 4, { s: 0.8, tilt: -8 })); });
     put(300, 0, () => who(190, 200, { shirt: PAL.mustard, pants: PAL.navy, hair: 'bob', arm: 'wave', look: 1, say: 'Sun! Lovely.' }));
     put(150, 0, () => who(60, 90, { shirt: PAL.sage, pants: PAL.slate, hair: 'short', sit: 1, look: 1 }));
-    put(260, 0, () => who(160, 110, { shirt: PAL.rose, pants: PAL.bark, hair: 'long', sit: 1, look: -1, kid: true }));
+    put(260, 0, () => who(178, 66, { shirt: PAL.rose, pants: PAL.bark, hair: 'long', sit: 1, look: -1, kid: true }));
     put(210, 0, () => cyl(140, 80, 0, 3, 110, PAL.grey));
     flush();
     bubble(...P(196, 200, 112), 'Sun at last!', ...P(196, 200, 82));
@@ -136,7 +144,7 @@ const SCENES = {
   counter() {
     room(230, 130, '#e8dcc6', '#ddd0b8', '#cbbfa8');
     put(40, 0, () => box(10, 4, 0, 200, 30, 90, { left: PAL.wood, top: PAL.tan, marks: false }));
-    put(120, 0, () => who(110, 60, { shirt: PAL.lilac, pants: PAL.slate, hair: 'bun', arm: 'out', look: 1 }));
+    put(120, 0, () => who(182, 60, { shirt: PAL.lilac, pants: PAL.slate, hair: 'bun', arm: 'out', look: 1 }));
     put(160, 0, () => box(40, 90, 0, 160, 36, 46, { left: PAL.wood, top: PAL.tan, marks: false }));
     put(270, 0, () => who(130, 150, { shirt: PAL.mustard, pants: PAL.navy, hair: 'bob', arm: 'out', look: -1 }));
     put(330, 0, () => who(236, 176, { shirt: PAL.sage, pants: PAL.bark, hair: 'cap', arm: 'hold', look: -1 }));
@@ -271,61 +279,61 @@ function draw(seed) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(20); ctx.state(AT); };
-  const go = (to, change = () => {}) => {
+  const redraw = () => { draw(20); ctx.state(AT, V); };
+  const go = next => {
+    const to = next.at;
     const a = frame(AT), b = frame(to), A = at(a[2][0] - 26, a[2][1] - 44), B = at(b[2][0] - 26, b[2][1] - 44);
     const via = IDS.indexOf(to) === IDS.indexOf(AT) + 1 && Math.floor(IDS.indexOf(to) / 3) !== Math.floor(IDS.indexOf(AT) / 3) ? [A, at(a[2][0] - 26, a[3][1] + 10), at(b[0][0] + 40, b[0][1] - 10), B] : [A, B];
     // the camera rides with the umbrella, then closes in on the new panel as it comes in
     walk(ctx, $('token'), via.map(p => [...p, 0]), { ms: via.length > 2 ? 2600 : 1700, follow: 980, then: () => {
-      change(); AT = to; crossfade(ctx, redraw, 800);
+      ({ at: AT, v: V } = next); crossfade(ctx, redraw, 800);
       ctx.focus(...mid(to), 2.3);
     } });
   };
-  const NEXT = { left: 'depot', depot: 'office', office: 'rain', found: 'walk', walk: 'home' };
   ctx.button('next step', () => {
-    if (AT === 'rain') {
-      if (!V.open) return ctx.no('Half past eight. The office opens at nine.');
-      ctx.say(CAPS.counter); return go('counter');
-    }
-    if (AT === 'counter') return ctx.no('Ask for it, and say what it looks like.');
-    if (AT === 'wrong') { ctx.say('Back over the counter it goes.'); return go('counter'); }
-    if (AT === 'home') { ctx.say('Another day. Another bus.'); return go('left', () => { V = { open: false, described: false }; }); }
-    const to = NEXT[AT]; ctx.say(CAPS[to]); go(to);
+    const to = ctx.fire({ wrong: 'give it back', home: 'another day' }[AT] || 'next step', AT, V);
+    if (!to) return ctx.no(AT === 'rain' ? 'Half past eight. The office opens at nine.' : 'Ask for it, and say what it looks like.');
+    ctx.say(AT === 'wrong' ? 'Back over the counter it goes.' : AT === 'home' ? 'Another day. Another bus.' : CAPS[to.at]);
+    go(to);
   });
   ctx.button('wait for nine', () => {
-    if (AT !== 'rain') return ctx.no(AT === 'counter' ? 'It is open. Ask.' : 'Nothing to wait for here.');
+    const to = ctx.fire('wait for nine', AT, V);
+    if (!to) return ctx.no(AT === 'counter' ? 'It is open. Ask.' : 'Nothing to wait for here.');
     if (V.open) return ctx.no('Nine o’clock already. Go.');
-    V.open = true; crossfade(ctx, redraw); ctx.say('Nine o’clock. The shutter goes up.');
+    V = to.v; crossfade(ctx, redraw); ctx.say('Nine o’clock. The shutter goes up.');
   });
   ctx.button('describe the handle', () => {
-    if (AT !== 'counter') return ctx.no('Say it at the lost property counter.');
+    const to = ctx.fire('describe the handle', AT, V);
+    if (!to) return ctx.no('Say it at the lost property counter.');
     if (V.described) return ctx.no('She heard. A duck, yellow, on the handle.');
-    V.described = true; crossfade(ctx, redraw); ctx.say('“Red, with a yellow duck on the handle.”');
+    V = to.v; crossfade(ctx, redraw); ctx.say('“Red, with a yellow duck on the handle.”');
   });
   ctx.button('ask for it', () => {
-    if (AT !== 'counter') return ctx.no(AT === 'wrong' ? 'Give this one back first.' : 'Ask at the lost property counter.');
-    if (!V.described) { ctx.say('“A red umbrella?” She has six. She picks one.'); return go('wrong'); }
-    ctx.say('Ticket 47. Red, with a duck.'); go('found');
+    const to = ctx.fire('ask for it', AT, V);
+    if (!to) return ctx.no(AT === 'wrong' ? 'Give this one back first.' : 'Ask at the lost property counter.');
+    ctx.say(to.at === 'wrong' ? '“A red umbrella?” She has six. She picks one.' : 'Ticket 47. Red, with a duck.');
+    go(to);
   });
   ctx.hint('Press Play all, or next step. Ask before you describe it, and see.');
   redraw();
 
-  const STORY = ['left', 'depot', 'office', 'rain', 'counter', 'wrong', 'counter', 'found', 'walk', 'home'];
+  const n = 'next step', STORY = ctx.run([n, n, n, 'wait for nine', n, 'ask for it', 'give it back', 'describe the handle', 'ask for it', n, n]);
+  // one stop for each panel: the clock strikes and the handle is described on the way
+  STORY.splice(7, 1); STORY.splice(4, 1);
   let si = 0;
   return {
     goto(id, play) {
-      let j = play ? STORY.indexOf(id, si + 1) : -1;
-      if (j < 0) j = STORY.indexOf(id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      V = { open: j >= 4, described: j >= 6 };
       ctx.say(CAPS[id]);
-      if (play && id !== AT) go(id);
-      else { AT = id; redraw(); }
+      if (play && id !== AT) go(STORY[j]);
+      else { ({ at: AT, v: V } = STORY[j]); redraw(); }
     },
     tick(t) {
       const u = document.querySelector('.home-umb');
       if (u) u.setAttribute('transform', `rotate(${n1(Math.sin(t * 1.4) * 2)} ${n1(+u.getBBox?.().x || 0)} 0)`);
     },
-    story: STORY,
+    story: STORY.map(s => s.at),
   };
 }

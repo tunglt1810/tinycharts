@@ -3,10 +3,15 @@ const ABOUT = 'the point where one option wins';
 const BIKE = 120, FARE = 2.5, EVEN = BIKE / FARE, MAX = 80;
 const NAMES = { bus: 'the bus is cheaper so far', even: 'the bike has paid for itself', bike: 'the bike is cheaper now' };
 const BLUE = '#5f7db5';
-let N = 0, AT = 'bus';
+const add = k => v => ({ n: Math.min(MAX, v.n + k) });
+const LOGIC = {
+  init: { n: 0 },
+  guard: { 'past the break-even': v => v.n * FARE > BIKE, 'at the break-even': v => v.n * FARE === BIKE },
+  effect: { ride: add(1), 'a week of rides': add(10), 'start again': () => LOGIC.init },
+};
+let V = LOGIC.init, AT = 'bus';
 
 const X = n => 220 + n * 13, Y = p => 860 - p * 2.5;
-const stateOf = n => n * FARE > BIKE ? 'bike' : n * FARE === BIKE ? 'even' : 'bus';
 
 function chart() {
   // the grid and the axes
@@ -46,11 +51,11 @@ function chart() {
 }
 
 function mark() {
-  const x = X(N), y = Y(N * FARE);
+  const x = X(V.n), y = Y(V.n * FARE);
   group('id="mark"', () => {
     out.push(`<path d="M${n1(x)} ${n1(y)}V${Y(0)}" stroke="${RED}" stroke-width="1.4"/>`.replace(`V${Y(0)}`, `V${Y(0) + 38}`));
     out.push(`<circle cx="${n1(x)}" cy="${n1(y)}" r="7" fill="${RED}" stroke="${INK}" stroke-width="1"/>`);
-    const t = `${N} rides`, w = textW(t, 15) + 22;
+    const t = `${V.n} rides`, w = textW(t, 15) + 22;
     out.push(`<rect x="${n1(x - w / 2)}" y="${Y(0) + 38}" width="${n1(w)}" height="26" rx="13" fill="${INK}"/>`);
     _text(x, Y(0) + 56, t, { size: 15, anchor: 'middle', col: PAPER });
     nowTag(x, y - 14);
@@ -66,7 +71,7 @@ function strip() {
   panel(500, 400, 'THE MONEY', INK, AT === 'even');
   panel(928, 400, 'A BIKE', BLUE, AT === 'bike');
   // the money as two stacks of £10 coins: bus fares so far, and the bike's price
-  for (const [x, n, col, t] of [[620, Math.floor(N * FARE / 10), RED, `bus £${(N * FARE).toFixed(2)}`], [780, BIKE / 10, BLUE, `bike £${BIKE}`]]) {
+  for (const [x, n, col, t] of [[620, Math.floor(V.n * FARE / 10), RED, `bus £${(V.n * FARE).toFixed(2)}`], [780, BIKE / 10, BLUE, `bike £${BIKE}`]]) {
     for (let k = 0; k < n; k++) out.push(`<ellipse cx="${x}" cy="${1176 - k * 7}" rx="26" ry="9" fill="#e9cf86" stroke="${INK}" stroke-width="1"/>`);
     if (!n) out.push(`<ellipse cx="${x}" cy="1176" rx="26" ry="9" fill="none" stroke="${MUTE}" stroke-dasharray="4 4"/>`);
     _text(x, 1212, t, { size: 14, anchor: 'middle', col });
@@ -91,7 +96,7 @@ function strip() {
     for (const wx of [28, 122]) { const [cx, cy] = P(wx, 50, 0); out.push(`<circle cx="${n1(cx)}" cy="${n1(cy)}" r="11" fill="${INK}"/><circle cx="${n1(cx)}" cy="${n1(cy)}" r="4" fill="#c9cdd3"/>`); }
   });
   OX = 700; OY = 0;
-  _text(100, 1214, `£2.50 a ride · paid so far: £${(N * FARE).toFixed(2)}`, { size: 14, col: LEAD });
+  _text(100, 1214, `£2.50 a ride · paid so far: £${(V.n * FARE).toFixed(2)}`, { size: 14, col: LEAD });
   // the bike and its rider
   const cx = 980, cy = 1150, r = 38;
   group('id="bike"', () => {
@@ -103,7 +108,7 @@ function strip() {
   // the price tag on the bike
   out.push(`<rect x="1190" y="1010" width="120" height="40" rx="6" fill="#fffdf6" stroke="${BLUE}" stroke-width="1.4"/>`);
   _text(1250, 1036, '£120 once', { size: 16, anchor: 'middle', col: BLUE });
-  _text(956, 1214, AT === 'bus' ? `still £${(BIKE - N * FARE).toFixed(2)} to pay off` : AT === 'even' ? 'paid off today' : `£${(N * FARE - BIKE).toFixed(2)} saved so far`, { size: 14, col: LEAD });
+  _text(956, 1214, AT === 'bus' ? `still £${(BIKE - V.n * FARE).toFixed(2)} to pay off` : AT === 'even' ? 'paid off today' : `£${(V.n * FARE - BIKE).toFixed(2)} saved so far`, { size: 14, col: LEAD });
 }
 
 function draw(seed) {
@@ -120,27 +125,29 @@ function draw(seed) {
   }
   title('break-even', 'Bike or bus?');
   subtitle('one school term: where the lines cross');
-  status(NAMES[AT], `${N} rides: £${(N * FARE).toFixed(2)} on the bus`);
+  status(NAMES[AT], `${V.n} rides: £${(V.n * FARE).toFixed(2)} on the bus`);
   footnote('Illustrative prices: £2.50 a bus ride, £120 for a second-hand bike.');
   finish();
 }
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(27); ctx.state(AT); };
+  const redraw = () => { draw(27); ctx.state(AT, V); };
+  // the state after each ride of the term
+  const RIDES = ctx.run(Array(MAX).fill('ride'));
   // the dot runs up the bus line to the new count, the bus pulls away and
   // back; the count, the coins and the sums go up ride by ride on the way
   const go = (to, then = () => {}) => {
-    const from = N;
+    const from = V.n;
     tween(ctx, Math.min(1600, 500 + Math.abs(to - from) * 40), k => {
       const x = from + (to - from) * k, n = k < 1 ? Math.round(x) : to;
-      if (n !== N) {
+      if (n !== V.n) {
         const was = AT;
-        N = n; AT = stateOf(N); draw(27);
+        ({ at: AT, v: V } = RIDES[n]); draw(27);
         // ctx.state also rewrites the URL, too often for every ride
-        if (AT !== was) ctx.state(AT); else document.querySelectorAll('#art [data-state]').forEach(el => el.classList.toggle('lit', el.dataset.state === AT));
+        if (AT !== was) ctx.state(AT, V); else document.querySelectorAll('#art [data-state]').forEach(el => el.classList.toggle('lit', el.dataset.state === AT));
       }
-      $('mark').setAttribute('transform', `translate(${n1((x - N) * 13)} ${n1(-(x - N) * FARE * 2.5)})`);
+      $('mark').setAttribute('transform', `translate(${n1((x - V.n) * 13)} ${n1(-(x - V.n) * FARE * 2.5)})`);
       if (to > from) $('bus').setAttribute('transform', `translate(${n1(90 * Math.sin(Math.PI * k))} ${n1(-52 * Math.sin(Math.PI * k))})`);
       else $('bike').setAttribute('transform', `translate(${n1(-60 * Math.sin(Math.PI * k))} 0)`);
     }, () => {
@@ -149,32 +156,32 @@ function init(ctx) {
       then();
     });
   };
-  const add = k => {
-    if (N >= MAX) return ctx.no('The term is over at 80 rides. Start again.');
-    go(Math.min(MAX, N + k), () => ctx.say(AT === 'bus' ? `${N} rides: £${(N * FARE).toFixed(2)} on the bus. The bus is still cheaper.` : AT === 'even' ? '48 rides: £120 on the bus, the price of the bike.' : `${N} rides: the bike has saved £${(N * FARE - BIKE).toFixed(2)}.`));
+  const ride = event => {
+    if (V.n >= MAX) return ctx.no('The term is over at 80 rides. Start again.');
+    go(ctx.fire(event, AT, V).v.n, () => ctx.say(AT === 'bus' ? `${V.n} rides: £${(V.n * FARE).toFixed(2)} on the bus. The bus is still cheaper.` : AT === 'even' ? '48 rides: £120 on the bus, the price of the bike.' : `${V.n} rides: the bike has saved £${(V.n * FARE - BIKE).toFixed(2)}.`));
   };
-  ctx.button('ride', () => add(1));
-  ctx.button('a week of rides', () => add(10));
+  ctx.button('ride', () => ride('ride'));
+  ctx.button('a week of rides', () => ride('a week of rides'));
   ctx.button('start again', () => {
-    if (AT === 'bus') return ctx.no('The bike has not paid off yet. Ride on first.');
+    if (!ctx.fire('start again', AT, V)) return ctx.no('The bike has not paid off yet. Ride on first.');
     go(0, () => ctx.say('A new term: 0 rides.'));
   });
   ctx.hint('Press Ride or A week of rides, or Play all.');
   redraw();
 
-  const STORY = [['bus', 0], ['bus', 20], ['bus', 40], ['even', 48], ['bike', 64]];
+  const STORY = [0, 20, 40, 48, 64];
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((n, k) => k > si && RIDES[n].at === id) : -1;
+      if (j < 0) j = STORY.findIndex(n => RIDES[n].at === id);
       si = j;
-      const to = STORY[j][1];
-      if (play && to !== N) return go(to, () => ctx.say(`${NAMES[AT]}: ${N} rides.`));
-      N = to; AT = stateOf(N);
-      ctx.say(`${NAMES[AT]}: ${N} rides.`);
+      const to = STORY[j];
+      if (play && to !== V.n) return go(to, () => ctx.say(`${NAMES[AT]}: ${V.n} rides.`));
+      ({ at: AT, v: V } = RIDES[to]);
+      ctx.say(`${NAMES[AT]}: ${V.n} rides.`);
       redraw();
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(n => RIDES[n].at),
   };
 }

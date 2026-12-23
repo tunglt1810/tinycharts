@@ -14,8 +14,17 @@ const SAYS = {
 const SPOT = { tipped: [10, 30, 54], magnet: [160, 30, 40], jet: [290, 30, 40], screen: [420, 30, 40], check: [550, 30, 40], picking: [430, 235, 30], baled: [660, 30, 82], lorry: [850, 50, 60] };
 // what is still in the load after each station
 const LEFT = { tipped: 'csgp', magnet: 'sgp', jet: 'gp', screen: 'p', check: 'p', picking: 'p', baled: '', lorry: '' };
-let AT = 'tipped';
-let V = { dirty: false, bales: 0 };
+const LOGIC = {
+  init: { dirty: false, bales: 0 },
+  guard: { 'only paper left': v => !v.dirty, 'lorry has room': v => v.bales < BALES },
+  effect: {
+    'a greasy pizza box': v => ({ ...v, dirty: true }),
+    'pick it out': v => ({ ...v, dirty: false }),
+    'next load': v => ({ ...v, bales: v.bales + 1 }),
+    'drive off': v => ({ ...v, bales: 0 }),
+  },
+};
+let AT = 'tipped', V = LOGIC.init;
 
 const quad = (x0, x1, y0, y1, z = 0) => [P(x0, y0, z), P(x1, y0, z), P(x1, y1, z), P(x0, y1, z)];
 
@@ -129,7 +138,7 @@ function machine() {
   put(540, 0, () => who(520, -54, { shirt: PAL.mint, pants: PAL.navy, hair: 'bun', arm: 'out', look: 1 }));
 
   // the picking line: two people take the bad things out
-  put(560, 2, () => { who(260, 290, { shirt: '#e6a96b', pants: PAL.slate, hair: 'short', arm: 'out', look: -1 }); who(350, 290, { shirt: '#e6a96b', pants: PAL.navy, hair: 'bob', arm: 'out', look: -1 }); });
+  put(560, 2, () => { who(212, 334, { shirt: '#e6a96b', pants: PAL.slate, hair: 'short', arm: 'out', look: -1 }); who(330, 322, { shirt: '#e6a96b', pants: PAL.navy, hair: 'bob', arm: 'out', look: -1 }); });
   bin(170, 276, PAL.rose, 'z', 470);
 
   // the baler and the lorry
@@ -221,53 +230,48 @@ function wayOf(a, b) {
 
 function init(ctx) {
   const $ = id => document.getElementById(id);
-  const redraw = () => { draw(22); ctx.state(AT); };
-  const go = (to, change = () => {}) => {
+  const redraw = () => { draw(22); ctx.state(AT, V); };
+  const go = to => {
     // the station the load leaves lets go of its ring as the load sets off
     if (!ctx.still) for (const el of document.querySelectorAll('#art [data-state].lit .on')) el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, fill: 'forwards' });
-    walk(ctx, $('load'), wayOf(AT, to).map(p => [...at(...p), 0]), { bob: 1, then: () => { change(); AT = to; redraw(); } });
+    walk(ctx, $('load'), wayOf(AT, to.at).map(p => [...at(...p), 0]), { bob: 1, then: () => { ({ at: AT, v: V } = to); redraw(); } });
   };
-  const NEXT = { tipped: 'magnet', magnet: 'jet', jet: 'screen', screen: 'check' };
-  const next = () => {
-    if (NEXT[AT]) { ctx.say(SAYS[NEXT[AT]]); return go(NEXT[AT]); }
-    if (AT === 'check') {
-      if (V.dirty) { ctx.say('The camera sees grease. ' + SAYS.picking); return go('picking'); }
-      ctx.say(SAYS.baled); return go('baled');
-    }
-    if (AT === 'picking') { ctx.say('The pizza box is out. Back to the hopper.'); return go('tipped', () => { V.dirty = false; }); }
-    if (AT === 'baled') {
-      if (V.bales + 1 >= BALES) { ctx.say(SAYS.lorry); return go('lorry', () => { V.bales++; }); }
-      ctx.say('The bale goes on the lorry. Next load.'); return go('tipped', () => { V.bales++; });
-    }
-    ctx.say('The lorry drives off to the paper mill.'); go('tipped', () => { V.bales = 0; });
+  const NEXT = {
+    tipped: 'start the belt', magnet: 'pull the cans', jet: 'blow the bottles', screen: 'shake out the glass', check: 'look',
+    picking: 'pick it out', baled: 'next load', lorry: 'drive off',
   };
-  ctx.button('next stop', next);
+  const BACK = { picking: 'The pizza box is out. Back to the hopper.', baled: 'The bale goes on the lorry. Next load.', lorry: 'The lorry drives off to the paper mill.' };
+  ctx.button('next stop', () => {
+    const to = ctx.fire(NEXT[AT], AT, V);
+    ctx.say(to.at === 'tipped' ? BACK[AT] : (to.at === 'picking' ? 'The camera sees grease. ' : '') + SAYS[to.at]);
+    go(to);
+  });
   ctx.button('a greasy pizza box', () => {
-    if (AT !== 'tipped') return ctx.no('It can only come in with a load, at the hopper.');
+    const to = ctx.fire('a greasy pizza box', AT, V);
+    if (!to) return ctx.no('It can only come in with a load, at the hopper.');
     if (V.dirty) return ctx.no('One pizza box is in already.');
-    V.dirty = true; redraw(); ctx.say('Someone put a greasy pizza box in the paper bin.');
+    V = to.v; redraw(); ctx.say('Someone put a greasy pizza box in the paper bin.');
   });
   ctx.hint('Press Play all, or next stop. Add a pizza box to see the loop.');
   redraw();
 
-  // [state, dirty, bales]
-  const STORY = [['tipped', true, 2], ['magnet', true, 2], ['jet', true, 2], ['screen', true, 2], ['check', true, 2], ['picking', true, 2], ['tipped', false, 2],
-    ['magnet', false, 2], ['jet', false, 2], ['screen', false, 2], ['check', false, 2], ['baled', false, 2], ['lorry', false, 3], ['tipped', false, 0]];
+  // the third load, with the pizza box; two bales are on the lorry already
+  const BELT = ['tipped', 'magnet', 'jet', 'screen', 'check'].map(id => NEXT[id]), LOAD = [...BELT, NEXT.baled];
+  const STORY = ctx.run([...LOAD, ...LOAD, 'a greasy pizza box', ...BELT, NEXT.picking, ...LOAD, NEXT.lorry]).slice(2 * LOAD.length + 1);
   let si = -1;
   return {
     goto(id, play) {
-      let j = play ? STORY.findIndex((s, k) => k > si && s[0] === id) : -1;
-      if (j < 0) j = STORY.findIndex(s => s[0] === id);
+      let j = play ? STORY.findIndex((s, k) => k > si && s.at === id) : -1;
+      if (j < 0) j = STORY.findIndex(s => s.at === id);
       si = j;
-      const set = () => { V = { dirty: STORY[j][1], bales: STORY[j][2] }; };
       ctx.say(SAYS[id]);
-      if (play && id !== AT) go(id, set);
-      else { set(); AT = id; redraw(); }
+      if (play && id !== AT) go(STORY[j]);
+      else { ({ at: AT, v: V } = STORY[j]); redraw(); }
     },
     tick(t) {
       const u = (t * 1.6) % 1;
       for (const g of document.querySelectorAll('#art .slats')) g.setAttribute('transform', `translate(${n1(g.dataset.dx * u)} ${n1(g.dataset.dy * u)})`);
     },
-    story: STORY.map(s => s[0]),
+    story: STORY.map(s => s.at),
   };
 }

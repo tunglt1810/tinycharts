@@ -28,6 +28,8 @@ Many things of one kind, each in its own state of one small statechart: jars of 
 
 One small statechart that every thing runs on its own: sealed, open, eaten up, gone off. Opening goes from sealed to open. A spoonful goes to a choice: `[last spoon]` picks eaten up, `[else]` stays open. A week later goes to a choice: `[past its weeks]` picks gone off, `[else]` stays open. A new jar starts it again. The rules: gone off only past its weeks, eaten up only when empty, and a sealed jar does not count the weeks.
 
+Each jar has its own state. So `LOGIC.init` is a list with the start data of each jar, and `ctx.state` gets the list of jars. The check runs the jar that keeps worst.
+
 ## Buttons
 
 - Tap a jar: the next event for that jar (open it, a spoonful, or a new jar).

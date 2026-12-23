@@ -9,7 +9,20 @@ const LEAD = '#5c5650', MUTE = '#9a9187';
 const _GLYPH = { it: 0.68, cap: 0.84, tt: 0.6 };
 function textW(str, size, cls = 'it') { return String(str).length * size * (_GLYPH[cls] || 0.6); }
 
-function _text(x, y, s, { cls = 'it', size = 16, col = INK, anchor = 'start', extra = '' } = {}) {
+// Width of each letter from space to ~, in hundredths of the font size, measured
+// on Gaegu with the page's font-size-adjust. textW is a rough guide for a layout;
+// a text that must not run past its card needs its true width.
+let _LETTERS = '57 60 59 99 91 103 102 43 60 60 75 84 47 84 46 62 78 55 71 72 75 67 65 64 74 70 47 47 61 84 61 74 104 73 78 74 78 67 68 84 85 48 49 73 61 96 82 77 65 80 70 70 66 78 74 102 75 66 69 70 62 70 79 43 21 63 63 58 65 65 48 68 66 38 37 58 37 99 64 57 63 63 52 53 47 66 61 88 63 64 54 57 53 57 107'.split(' ').map(Number);
+// The size that makes a hand text w wide at most, but never under 8.
+function _fit(s, w, size, cls) {
+  const caps = cls === 'cap', bare = String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+  const letters = [...(caps ? bare.toUpperCase() : bare)], em = letters.reduce((t, c) => t + (_LETTERS[c.charCodeAt(0) - 32] ?? 100), 0) / 100;
+  // 3% spare: the fonts also move some pairs of letters apart.
+  return Math.min(size, Math.max(8, Math.floor((w * 0.97 - letters.length * (caps ? 1.4 : 0.5)) / em * 10) / 10));
+}
+
+function _text(x, y, s, { cls = 'it', size = 16, col = INK, anchor = 'start', extra = '', fit = 0 } = {}) {
+  if (fit) size = _fit(s, fit, size, cls);
   out.push(`<text class="${cls}" x="${n1(x)}" y="${n1(y)}" font-size="${size}" fill="${col}"` +
     (anchor === 'start' ? '' : ` text-anchor="${anchor}"`) + (extra ? ' ' + extra : '') + `>${_attr(s)}</text>`);
 }
@@ -64,7 +77,7 @@ function tag(x, y, w, text) {
   out.push(`<path d="${pathOf(c, true)}" fill="#fffdf6"/>`);
   rim(c, 1.2);
   out.push(`<circle cx="${n1(x + 10)}" cy="${n1(y + 10)}" r="3" fill="${RED}"/>`);
-  _text(x + w / 2, y + 27, text, { cls: 'cap', size: 17, anchor: 'middle' });
+  _text(x + w / 2, y + 27, text, { cls: 'cap', size: 17, anchor: 'middle', fit: w - 4 });
 }
 
 function pill(sx, sy, text, { lit = false } = {}) {
@@ -77,9 +90,9 @@ function pill(sx, sy, text, { lit = false } = {}) {
 
 // Lettering laid flat on a plane: on the floor (top) or on a wall face.
 function floorText(x, y, z, s, o = {}) { faceText('top', x, y, z, s, o); }
-function faceText(face, x, y, z, s, { size = 16, col = INK, cls = 'it', anchor = 'middle', scale = 1 } = {}) {
+function faceText(face, x, y, z, s, { size = 16, col = INK, cls = 'it', anchor = 'middle', scale = 1, fit = 0 } = {}) {
   out.push(`<g transform="${faceM(face, x, y, z, scale)}">`);
-  _text(0, 0, s, { cls, size, col, anchor });
+  _text(0, 0, s, { cls, size, col, anchor, fit });
   out.push('</g>');
 }
 
