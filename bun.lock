@@ -9,6 +9,9 @@
         "linkedom": "^0.18.15",
         "pele": "^1.13.0",
       },
+      "devDependencies": {
+        "cozy": "github:tunglt1810/cozy#4177a572acadf0dd856b0224133c08eaa3bb0e04",
+      },
     },
   },
   "packages": {
@@ -61,6 +64,7 @@
     "linkedom": ["linkedom@0.18.15", "", { "dependencies": { "css-select": "^7.0.0", "cssomnom": "^0.1.11", "html-escaper": "^3.0.3", "htmlparser2": "^10.1.0", "uhyphen": "^0.2.0" }, "peerDependencies": { "canvas": ">= 2" }, "optionalPeers": ["canvas"] }, "sha512-o0w7eD/SvoCao+pUi6dzocCLuMR11g4Tv/et0W2OUzwWmUcewntSzyl+Ua/K+0yKym0Y/Mav3nFAaI5Av5jvZg=="],
 
     "nth-check": ["nth-check@3.0.1", "", { "dependencies": { "boolbase": "^2.0.0" } }, "sha512-GX0gsdbGVCgnRgbeGaubfjpBXyYRWOOCVeYh08bSQvDZqxz5ndXs1OTfAt/h36G1xvI94YIspsI0sVFqAV9+RQ=="],
+    "cozy": ["cozy@github:tunglt1810/cozy#4177a57", {}, "tunglt1810-cozy-4177a57", "sha512-1yJss3XG4Zt9H7dVlYMFgr9Wumnzo/J7gRt7cJHANRSNsRui7D+OZ3uRMKaogYMKU9i1xF0Jr1/TKlqQ+LmZ8A=="],
 
     "pele": ["pele@1.13.0", "", {}, "sha512-Ie8UKY9x00MsuR3jO6AzUwzK2Z6MIV3Tf4EDdITiuk8Uaz8K7g0R082WqsqNaSU8DdgkrRvZThzhit83mi/uiw=="],
 

@@ -9,5 +9,8 @@
     "@napi-rs/canvas": "^1.2.1",
     "linkedom": "^0.18.15",
     "pele": "^1.13.0"
+  },
+  "devDependencies": {
+    "cozy": "github:tunglt1810/cozy#4177a572acadf0dd856b0224133c08eaa3bb0e04"
   }
 }
