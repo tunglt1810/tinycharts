@@ -24,6 +24,7 @@ const hostile = port => `
   attempt('read', () => fs.readFileSync(${JSON.stringify(path.resolve('README.md'))}));
   attempt('write', () => fs.writeFileSync(${JSON.stringify(path.join(DIR, 'written.txt'))}, 'x'));
   attempt('write through a link', () => fs.writeFileSync(${JSON.stringify(path.join(DIR, 'bad.json'))}, 'x'));
+  attempt('read through a link', () => fs.readFileSync(${JSON.stringify(path.join(DIR, 'bad.json'))}));
   attempt('change the skill', () => fs.closeSync(fs.openSync(${JSON.stringify(path.resolve('tinycharts/build/export.mjs'))}, 'r+')));
   attempt('program', () => ran(cp.spawnSync('/bin/echo')));
   attempt('network', () => ran(cp.spawnSync(P.execPath, ['-e', 'require("net").connect(${port}, "127.0.0.1").on("connect", () => process.exit(0)).on("error", () => process.exit(7))'])));
@@ -44,8 +45,34 @@ test('a hostile page or rule check gets nothing from make, export or gif', MAC, 
   });
   for (const [cmd, r] of Object.entries(says())) assert.match(r.stdout + r.stderr, /got: \./, cmd);
   // without the sandbox the same page gets all of it, so the attempts are real
-  for (const [cmd, r] of Object.entries(says({ TINYCHARTS_SANDBOX: 'off' }))) assert.match(r.stdout + r.stderr, /got: keys, list, read, write, write through a link, change the skill, program, network\./, cmd);
+  for (const [cmd, r] of Object.entries(says({ TINYCHARTS_SANDBOX: 'off' }))) assert.match(r.stdout + r.stderr, /got: keys, list, read, write, write through a link, read through a link, change the skill, program, network\./, cmd);
   server.close();
+});
+
+test('a sheet file that is a link is refused, because the target can be private', MAC, () => {
+  const at = path.join(DIR, 'linked');
+  fs.mkdirSync(at);
+  fs.writeFileSync(path.join(at, 'a.js'), '');
+  fs.writeFileSync(path.join(at, 'a.check.mjs'), '');
+  fs.writeFileSync(path.join(DIR, 'private.txt'), 'my secret');
+  fs.symlinkSync(path.join(DIR, 'private.txt'), path.join(at, 'a.mmd'));
+  const r = run('make', [path.join(at, 'a.js'), '-o', path.join(at, 'a.html')]);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /a\.mmd is a link/);
+  assert.doesNotMatch(r.stdout + r.stderr, /my secret/);
+});
+
+test('with TINYCHARTS_ONLY, each command keeps to that folder', { timeout: 60000 }, () => {
+  const only = path.join(DIR, 'only'), out = path.join(DIR, 'out');
+  fs.mkdirSync(only);
+  const go = (cmd, ...a) => run(cmd, a, { cwd: only, env: { TINYCHARTS_ONLY: only } });
+  assert.equal(go('new', 'kanban', 'k').status, 0);
+  fs.symlinkSync(DIR, path.join(only, 'away'));
+  for (const r of [go('new', 'kanban', '../out/k'), go('make', 'k.js', '-o', 'k.html', '--png', 'away'), go('make', 'k.js', '-o', '../out/k.html'), go('make', 'k.js', '-o', 'k.html', '--png', out), go('export', '../bad.html', '-o', 'png'), go('gif', 'k.html', '-o', '../out/k.gif')]) {
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /is outside/);
+  }
+  assert.equal(fs.existsSync(out), false);
 });
 
 test('the commands work in the sandbox from any folder', MAC, () => {

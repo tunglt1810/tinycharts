@@ -41,7 +41,7 @@ async function run(slugs, model) {
     fs.symlinkSync(path.resolve('tinycharts'), path.join(dir, '.claude/skills/tinycharts'));
     const log = fs.createWriteStream(path.join(dir, 'log.jsonl')), t0 = Date.now();
     const p = spawn('claude', ['-p', `${PROMPTS[s][1]} Write the files in the current folder.`, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
-      '--allowedTools', allowed(dir), ...(model ? ['--model', model] : [])], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'] });
+      '--allowedTools', allowed(dir), ...(model ? ['--model', model] : [])], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, TINYCHARTS_ONLY: dir, TINYCHARTS_SANDBOX: '' } });
     for await (const line of readline.createInterface({ input: p.stdout })) log.write(`{"ms":${Date.now() - t0},"event":${line}}\n`);
     log.end();
     console.log(`${s}: ${Math.round((Date.now() - t0) / 1000)} s`);
@@ -131,4 +131,6 @@ async function score() {
 const { values: { model }, positionals: [command, ...slugs] } = parseArgs({ allowPositionals: true, options: { model: { type: 'string' } } });
 const bad = slugs.filter(s => !PROMPTS[s]);
 if (bad.length || !['run', 'score'].includes(command)) { console.error(`Usage: eval.mjs run [${Object.keys(PROMPTS).join('|')}...] [--model <model>], or eval.mjs score`); process.exit(1); }
+// The session writes code, and only the sandbox of macOS holds it.
+if (process.platform !== 'darwin') { console.error('eval.mjs needs macOS: there is no sandbox on this system.'); process.exit(1); }
 await (command === 'run' ? run(slugs.length ? slugs : Object.keys(PROMPTS), model) : score());
