@@ -37,7 +37,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const { values: { force }, positionals: [type, target] } = parseArgs({ allowPositionals: true, options: { force: { type: 'boolean' } } });
     if (!type || !target) throw new Error('Usage: new.mjs <type> <dir/name> [--force]');
-    keepInside([target]);
+    keepInside(EXTS.map(ext => `${target}.${ext}`));
     newSheet(type, target, { force: !!force }).forEach(f => console.log(path.relative(process.cwd(), f)));
   } catch (e) { console.error(e.message); process.exit(1); }
 }

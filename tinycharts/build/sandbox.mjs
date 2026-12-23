@@ -22,7 +22,11 @@ const filters = (kind, files, at = real) => files.map(f => `(${kind} ${JSON.stri
 // sets it for a session that nobody watches.
 export function keepInside(files) {
   const only = process.env.TINYCHARTS_ONLY && real(process.env.TINYCHARTS_ONLY);
-  if (only) for (const f of files) if (!(real(f) + path.sep).startsWith(only + path.sep)) throw new Error(`${f} is outside ${only}`);
+  if (only) for (const f of files) {
+    if (!(real(f) + path.sep).startsWith(only + path.sep)) throw new Error(`${f} is outside ${only}`);
+    // real() cannot follow a link to a file that does not exist yet, but a write can.
+    if (fs.lstatSync(f, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${f} is a link. Give the file itself.`);
+  }
 }
 
 // read, write: the files the command needs. pictures: a folder that gets only

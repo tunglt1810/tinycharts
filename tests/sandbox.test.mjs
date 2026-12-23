@@ -73,6 +73,33 @@ test('with TINYCHARTS_ONLY, each command keeps to that folder', { timeout: 60000
     assert.match(r.stderr, /is outside/);
   }
   assert.equal(fs.existsSync(out), false);
+  fs.symlinkSync(path.join(DIR, 'none.js'), path.join(only, 'gone.js'));
+  const r = go('new', 'kanban', 'gone');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /gone\.js is a link/);
+  assert.equal(fs.existsSync(path.join(DIR, 'none.js')), false);
+  fs.writeFileSync(path.join(DIR, 'mine.js'), 'mine');
+  fs.symlinkSync(path.join(DIR, 'mine.js'), path.join(only, 'over.js'));
+  assert.match(go('new', 'kanban', 'over', '--force').stderr, /over\.js is outside/);
+  assert.equal(fs.readFileSync(path.join(DIR, 'mine.js'), 'utf8'), 'mine');
+});
+
+test('an eval session cannot give Bun a config that runs outside the sandbox', MAC, () => {
+  const at = path.join(DIR, 'eval'), bin = path.join(at, 'bin'), made = path.join(at, '.tmp/eval/bus');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.symlinkSync(path.resolve('tinycharts'), path.join(at, 'tinycharts'));
+  // stands in for claude, so the test starts no paid session
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+echo 'preload = ["./p.js"]' > bunfig.toml
+echo 'require("fs").writeFileSync("ran.txt", "")' > p.js
+echo 'TINYCHARTS_EXAMPLES=/none' > .env
+${JSON.stringify(process.execPath)} .claude/skills/tinycharts/build/new.mjs kanban k >&2
+echo '{}'
+`, { mode: 0o755 });
+  const r = spawnSync(process.execPath, [path.resolve('scripts/eval.mjs'), 'run', 'bus'], { encoding: 'utf8', cwd: at, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: process.env.HOME } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.existsSync(path.join(made, 'ran.txt')), false, 'the preload ran');
+  assert.equal(fs.existsSync(path.join(made, 'k.js')), true, r.stderr);
 });
 
 test('the commands work in the sandbox from any folder', MAC, () => {

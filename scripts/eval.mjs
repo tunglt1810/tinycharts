@@ -11,7 +11,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { build } from '../tinycharts/build/build.mjs';
 import { openPage } from '../tinycharts/build/page.mjs';
 import { painter } from '../tinycharts/build/paint.mjs';
-import { sandbox } from '../tinycharts/build/sandbox.mjs';
+import { NO_ENV, sandbox } from '../tinycharts/build/sandbox.mjs';
 
 const DIR = path.resolve('.tmp/eval'), EXAMPLES = path.resolve('tinycharts/examples');
 // The prompt does not name the type: the choice of the type is part of the test.
@@ -40,8 +40,10 @@ async function run(slugs, model) {
     fs.mkdirSync(path.join(dir, '.claude/skills'), { recursive: true });
     fs.symlinkSync(path.resolve('tinycharts'), path.join(dir, '.claude/skills/tinycharts'));
     const log = fs.createWriteStream(path.join(dir, 'log.jsonl')), t0 = Date.now();
+    // Bun runs the preload of a bunfig.toml in the current folder before the sandbox starts, and the session can write that file.
+    const env = { ...process.env, TINYCHARTS_ONLY: dir, TINYCHARTS_SANDBOX: '', BUN_OPTIONS: `--config=/dev/null ${NO_ENV}` };
     const p = spawn('claude', ['-p', `${PROMPTS[s][1]} Write the files in the current folder.`, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
-      '--allowedTools', allowed(dir), ...(model ? ['--model', model] : [])], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, TINYCHARTS_ONLY: dir, TINYCHARTS_SANDBOX: '' } });
+      '--allowedTools', allowed(dir), ...(model ? ['--model', model] : [])], { cwd: dir, stdio: ['ignore', 'pipe', 'inherit'], env });
     for await (const line of readline.createInterface({ input: p.stdout })) log.write(`{"ms":${Date.now() - t0},"event":${line}}\n`);
     log.end();
     console.log(`${s}: ${Math.round((Date.now() - t0) / 1000)} s`);
