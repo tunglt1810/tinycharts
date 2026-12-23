@@ -3,9 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { shot } from './chrome.mjs';
 import { build } from '../tinycharts/build/build.mjs';
 import { check } from '../tinycharts/build/check-lib.mjs';
 import { openPage } from '../tinycharts/build/page.mjs';
@@ -41,7 +39,7 @@ test('another SVG reader opens the SVG', async () => {
   assert.deepEqual([img.width, img.height], [1400, 1400]);
 });
 
-test('the PNG looks like the page in Chrome', () => sameAsChrome(HTML, 'open', path.join(DIR, 'one', 'door-open.png')));
+test('the PNG looks like the page in a browser', () => looksLike('door-open.png', path.join(DIR, 'one', 'door-open.png')));
 
 test('a sheet in Vietnamese has every letter from its own fonts, in the page, the PNG and the SVG', async () => {
   const html = path.join(DIR, 'viet.html');
@@ -53,7 +51,7 @@ test('a sheet in Vietnamese has every letter from its own fonts, in the page, th
   const used = new Set([...page.document.querySelectorAll('#art text')].flatMap(t => layout(t).letters.map(l => l.fam)));
   page.close();
   assert.deepEqual([...used].sort(), ['Fraunces', 'Playpen Sans']);
-  await sameAsChrome(html, 'cho', path.join(DIR, 'viet-cho.png'));
+  await looksLike('viet-cho.png', path.join(DIR, 'viet-cho.png'));
 });
 
 test('the page of a sheet in Vietnamese has no English around the sheet', async () => {
@@ -79,10 +77,10 @@ test('a sheet in English keeps its fonts, whatever language its comments are in'
   assert.doesNotMatch(html, /Playpen/);
 });
 
-async function sameAsChrome(html, state, png) {
-  const ref = png + '.chrome.png';
-  await shot(pathToFileURL(html).href + '#bare=1&state=' + state, ref);
-  const [a, b] = await Promise.all([ref, png].map(async f => {
+// The references are screenshots of the pages in a real browser. After a wanted
+// change of the look, put a new screenshot (1400 by 1400, #bare=1&state=<id>) there.
+async function looksLike(ref, png) {
+  const [a, b] = await Promise.all([path.resolve('tests/fixtures', ref), png].map(async f => {
     const c = createCanvas(1400, 1400).getContext('2d');
     c.drawImage(await loadImage(f), 0, 0);
     return c.getImageData(0, 0, 1400, 1400).data;

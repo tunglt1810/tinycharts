@@ -149,6 +149,8 @@ Object.assign(Element.prototype, {
   animate(frames, o) { return clocks.get(this.ownerDocument)(this, frames, o); },
 });
 const html = propertyOf(SVGElement.prototype, 'innerHTML'), insert = Element.prototype.insertAdjacentHTML;
+// Only the sheet's svg is asked for it, and its paper is as wide as the sheet.
+Object.defineProperty(Element.prototype, 'clientWidth', { configurable: true, get() { return num(this.ownerDocument.getElementById('paper'), 'width'); } });
 Object.defineProperty(Element.prototype, 'innerHTML', { ...html, configurable: true, set(v) { html.set.call(this, closed(v)); } });
 Element.prototype.insertAdjacentHTML = function (where, v) { insert.call(this, where, closed(v)); };
 
@@ -163,7 +165,8 @@ export async function openPage(file, hash = {}, { frame = 40 } = {}) {
   const { window: win, document } = parseHTML(fs.readFileSync(file, 'utf8'));
   let now = 0, last = 0, ids = 0, rafs = new Map();
   const timers = new Map(), listeners = {}, anims = new Set();
-  const listen = (type, fn) => (listeners[type] ??= []).push(fn);
+  // linkedom's events stop at the document, so it takes the listeners that a page puts on its window.
+  const listen = (type, fn, o) => (/^(error|unhandledrejection)$/.test(type) ? (listeners[type] ??= []).push(fn) : document.addEventListener(type, fn, o));
   const emit = (type, e) => { for (const fn of listeners[type] || []) fn(e); };
   const guard = fn => { try { fn(); } catch (error) { emit('error', { error }); } };
   // At least 1 ms, or a page that waits on 0 ms timers would stop the clock.

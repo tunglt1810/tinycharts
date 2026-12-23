@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { dumpDom } from './dump-dom.mjs';
 import { PALETTE } from '../tinycharts/build/logo-lib.mjs';
 
 const OUT = path.resolve('.tmp/test/icons.html');
@@ -26,8 +27,7 @@ test('logos the sheet does not name stay out', () => {
 test('a technology with no logo builds with a note and prints its name', async () => {
   const stdout = run();
   assert.match(stdout, /note: redis: no logo, text fallback/);
-  const { dumpDom } = await import('./chrome.mjs');
-  const dom = await dumpDom('file://' + OUT);
+  const dom = await dumpDom(OUT);
   assert.match(dom, /data-ready="1"/);
   assert.match(dom, />Redis<\/text>/);
   assert.match(dom, /kafka-probe/);

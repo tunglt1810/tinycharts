@@ -103,7 +103,7 @@ body.bare #top, body.bare #side { display: none; }
 body.bare #stage { padding: 0; display: block; overflow: visible; place-items: normal; }
 body.bare #frame { width: auto; }
 body.bare #sheet { width: auto; height: auto; box-shadow: none; display: block; }
-pre#fonts, pre#selftest { display: none; }
+pre#selftest { display: none; }
 
 /* the logic panel */
 body.with-logic { grid-template: 80px 1fr / 344px 1fr minmax(420px, 40%); grid-template-areas: "top top top" "side stage logic"; }

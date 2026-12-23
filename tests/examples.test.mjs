@@ -13,7 +13,7 @@ const EX = 'tinycharts/examples/', REF = 'tinycharts/references/';
 const SHOWCASE = ['icon-board', 'kit-catalogue'];
 const KEYS = [...TYPES.map(t => t.slug), 'flowchart-tech', ...SHOWCASE];
 // The makes take over a minute one by one, so they run side by side, on half of
-// the processors: other test files run Chrome.
+// the processors: other test files run at the same time.
 const make = key => new Promise(done => execFile(process.execPath, ['tinycharts/build/make.mjs', `${EX}${key}.js`, '-o', `.tmp/test/examples/${key}.html`], (err, stdout, stderr) => done({ err, says: stdout + stderr })));
 const lanes = Array(Math.ceil(os.availableParallelism() / 2)).fill(Promise.resolve());
 const made = Object.fromEntries(KEYS.map((key, i) => [key, lanes[i % lanes.length] = lanes[i % lanes.length].then(() => make(key))]));

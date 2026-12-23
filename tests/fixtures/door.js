@@ -57,22 +57,22 @@ function init(ctx) {
   const pre = (id, text) => {
     const p = document.createElement('pre'); p.id = id; p.textContent = text; document.body.append(p);
   };
-  (async () => {
-    const ok = async (font, fam) => (await document.fonts.load(font)).length > 0 && document.fonts.check(font) &&
-      [...document.fonts].some(f => f.family.replace(/"/g, '') === fam && f.status === 'loaded');
-    pre('fonts', `${await ok('70px "Young Serif"', 'Young Serif')} ${await ok('16px Gaegu', 'Gaegu')}`);
-  })();
+  const fire = (el, type, o) => el.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), o));
   if (SELF === 'peek') {
     setTimeout(() => {
-      document.querySelector('#logic .pele-state[data-id="open"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      fire(document.querySelector('#logic .pele-state[data-id="open"]'), 'click');
       pre('selftest', document.querySelector('#art [data-state="open"]').classList.contains('peek') ? 'peek' : 'none');
     }, 200);
   }
   if (SELF === 'follow') ctx.follow(true);
   if (SELF === 'no') {
-    const btn = () => [...document.querySelectorAll('#actions button')].find(b => b.textContent === 'close');
-    setTimeout(() => btn().click(), 100);
-    setTimeout(() => pre('selftest', `${btn().getAnimations().length} ${document.getElementById('status').textContent}`), 200);
+    let shakes = 0;
+    setTimeout(() => {
+      const btn = [...document.querySelectorAll('#actions button')].find(b => b.textContent === 'close');
+      btn.animate = () => { shakes++; };
+      btn.click();
+    }, 100);
+    setTimeout(() => pre('selftest', `${shakes} ${document.getElementById('status').textContent}`), 200);
   }
   if (SELF === 'play') {
     setTimeout(() => document.querySelector('#actions .run').click(), 100);
@@ -109,17 +109,17 @@ function init(ctx) {
     setTimeout(() => pre('selftest', pct()), 900);
   }
   const drag = d => {
-    const s = document.getElementById('sheet'), at = { clientX: 300, clientY: 300, button: 0, buttons: 1, bubbles: true, pointerId: 1 };
-    s.dispatchEvent(new PointerEvent('pointerdown', at));
-    s.dispatchEvent(new PointerEvent('pointermove', { ...at, clientX: 300 + d }));
-    s.dispatchEvent(new PointerEvent('pointerup', { ...at, clientX: 300 + d, buttons: 0 }));
+    const s = document.getElementById('sheet'), at = { clientX: 300, clientY: 300, button: 0, buttons: 1 };
+    fire(s, 'pointerdown', at);
+    fire(s, 'pointermove', { ...at, clientX: 300 + d });
+    fire(s, 'pointerup', { ...at, clientX: 300 + d, buttons: 0 });
   };
   if (SELF === 'jitter' || SELF === 'pan') {
     ctx.focus(700, 700, 1.7);
     setTimeout(() => { drag(SELF === 'jitter' ? 2 : 40); ctx.focus(700, 700, 2.5); pre('selftest', pct()); }, 200);
   }
   if (SELF === 'say') setTimeout(() => {
-    document.querySelector('#art .person').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    fire(document.querySelector('#art .person'), 'click');
     pre('selftest', document.querySelector('.bubble text')?.textContent || 'none');
   }, 200);
   if (SELF === 'tick') setTimeout(() => pre('selftest', ticks ? 'ticks' : 'none'), 3000);

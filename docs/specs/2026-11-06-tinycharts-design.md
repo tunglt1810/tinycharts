@@ -217,7 +217,7 @@ Kept from the original:
 4. Draw the sheet with the kit, starting from the template of the type.
 5. Add the buttons. The skill refuses a press that is not allowed, and says why in one line.
 6. Write `<name>.check.mjs`. The script runs a BFS over every state. The script proves 2–3 rules. With each guard taken away, the script finds the shortest path that breaks a rule. The result goes in `<name>.json`.
-7. Build one HTML file. Check it in a headless browser.
+7. Build one HTML file. `make` checks it.
 
 Changes from the original:
 
@@ -408,7 +408,8 @@ The owner reviews at 3 stops. The builder stops and waits for the owner's approv
 - `make.mjs`, `export.mjs` and `gif.mjs` need no browser. `page.mjs` runs the page's own shell, kit and sheet on linkedom, with a virtual clock. `paint.mjs` writes the sheet as SVG at one moment of that clock, and Skia paints it. `letters.mjs` places each letter, because Skia has no `font-size-adjust` and ignores `letter-spacing` in SVG.
   - `page.mjs` holds only the browser features that the sheets use. A sheet that needs a new one fails in `make` with `<sheet>: error: …`. Add the feature there.
   - `paint.mjs` repeats the two animations of the now marks from `shell/style.css`. Change both files together.
-  - Chrome stays in `tests/chrome.mjs`. It checks the HTML page, and that a native PNG looks like the page.
+  - The tests need no browser. They open the HTML page with `page.mjs`. They compare two native PNG files with browser screenshots in `tests/fixtures/`. The owner chose this on 2026-12-23.
+  - Not tested: a fault that shows only in a real browser. Open the page in a browser after a change of `shell/`.
   - The page has no browser sandbox there, so on macOS the three commands start again in `sandbox-exec`. The profile denies everything, then allows the files that the command names, Bun and ffmpeg. The owner chose this on 2026-12-23. `TINYCHARTS_SANDBOX=off` stops it.
   - A sandbox on Linux (`bwrap`) is not made. The commands print a warning there.
   - Rejected: Skia for the PNG only, with the SVG still from Chrome. Every command would still need Chrome.

@@ -270,10 +270,10 @@ test('the audit presses each button, and names the one that throws or draws a fa
   assert.match(lines[0], /^a, press "poke": off sheet: "too far"/);
 });
 
-test('a text is as wide as in Chrome', async () => {
+test('a text is as wide as in a browser', async () => {
   const text = (id, cls) => `<text id="${id}" class="${cls}" font-size="1000">ten things, one evening</text>`;
   const p = await openPage(await sheet('wide', { art: text('t', 'tt') + text('u', 'it') })), width = id => bbox(p.document.getElementById(id)).width;
-  // widths from Chrome's getBBox; .it adds .5px to each letter
+  // widths from a browser's getBBox; .it adds .5px to each letter
   assert.ok(Math.abs(width('t') - 11424) < 12);
   assert.ok(Math.abs(width('u') - 13422.7 - 23 * 0.5) < 14);
   p.close();

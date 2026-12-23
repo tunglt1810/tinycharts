@@ -75,7 +75,6 @@ Each GIF is a recording of Play all on the example sheet of one type. Open a she
 
 - [Bun](https://bun.sh) 1.2 or later. All commands use Bun.
 - [ffmpeg](https://ffmpeg.org), only for GIF files. On macOS: `brew install ffmpeg`.
-- Google Chrome or Chromium, only for the tests. They check the HTML page in a real browser. If Chrome is not in a usual place, set `CHROME` to its path.
 
 ## Setup
 
